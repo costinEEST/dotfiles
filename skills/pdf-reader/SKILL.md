@@ -8,11 +8,15 @@ description: Read, search and cite long PDFs a page at a time. Use when the user
 Reading a whole PDF is slow and fills the context. Index it once, then search and read only the pages the question
 needs.
 
-`scripts/pdfread.py` is in the folder this SKILL.md was loaded from. Run it by that full path from anywhere; below,
+`scripts/pdfread.py` is in the folder this SKILL.md was loaded from. Run it by that full path; below,
 `pdfread.py` stands for `<this skill's folder>/scripts/pdfread.py`. Commands marked **uv** need pypdf: run them with
 `uv run --no-project pdfread.py ...` (uv fetches pypdf into its cache, nothing is installed). The others run with
-`python3 -I pdfread.py ...`. No uv: `python3 -m pip install pypdf`, then use `python3` for all. If uv can't write
-its cache (a sandbox), add `UV_CACHE_DIR=<project root>/.pdf-reader/.uv-cache` in front of the command.
+`python3 -I pdfread.py ...`. No uv: `python3 -m pip install pypdf`, then use `python3` for all.
+
+**Run the commands from the project folder and don't set `PDF_READER_HOME` or point anything at `/tmp`.** The library
+goes in `.pdf-reader/` in the project, which a sandbox (such as Codex's) can write; in `/tmp` the index is lost and the
+PDF is downloaded again next time. If uv can't write its own cache, prefix the uv commands with
+`UV_CACHE_DIR=.pdf-reader/.uv-cache`, also in the project.
 
 ## Steps
 
@@ -40,7 +44,7 @@ its cache (a sandbox), add `UV_CACHE_DIR=<project root>/.pdf-reader/.uv-cache` i
   commits, and never send it to an outside service. Cite the page instead.
 - **Only the URLs the user gave** are downloaded. `add` refuses a file that isn't a PDF and anything over 500 MB.
 - The library is `.pdf-reader/` at the project root (the closest folder above with `.git`; outside Git, the current
-  folder), or `$PDF_READER_HOME`. Run the commands from inside the project. The library holds a `.gitignore` with
+  folder); `$PDF_READER_HOME` is for the user to set, not you. The library holds a `.gitignore` with
   `*`, so nothing in it is committed; don't change that. One folder per PDF: `p0001.txt`..., `toc.md`, `meta.json`,
   `source.pdf` when downloaded.
 - Page numbers come from the PDF's page labels; with none, from the printed number in the running header. If neither
