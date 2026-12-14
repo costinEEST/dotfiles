@@ -56,6 +56,7 @@ If the script is saved on this machine, run `python3 <path>/convert-skill.py --s
 - Otherwise it prints one line per file. `link` and `create` mean a skill was added, `overwrite` means a generated copy was refreshed because the original changed, and `unchanged` means it was already there.
 - `differs` means a skill with that name already exists and its `SKILL.md` is not the same as the other agent's copy. Tell the user which skill and stop there. Do not overwrite it.
 - Tell the user in one or two sentences which skills were added. If none were, say nothing.
+- A `warning:` line names something in a skill that you, this agent, won't understand, such as another agent's tool or a path that works only from another folder. Tell the user in one sentence per skill; do not edit the skill to fix it.
 - A skill added during the session may not be available until the agent restarts. If you need it now, read its `SKILL.md` directly.
 
 ## Limits
