@@ -1,0 +1,77 @@
+# Skills
+
+| Skill | What it does |
+|---|---|
+| [`pdf-reader`](pdf-reader/SKILL.md) | Reads long PDFs a page at a time: download or take a PDF, index one text file per page, search, show pages with printed and PDF page numbers, render a page as an image, remove it afterwards. Script: [`pdf-reader/scripts/pdfread.py`](pdf-reader/scripts/pdfread.py). |
+
+- [Install a skill for every agent](#install-a-skill-for-every-agent)
+- [Writing a skill: Jev to design, Osmani to audit](#writing-a-skill-jev-to-design-osmani-to-audit)
+- [What Codex taught us about skills written in Claude Code](#what-codex-taught-us-about-skills-written-in-claude-code)
+
+## Install a skill for every agent
+
+The folders here are the originals. `convert-skill.py` installs them at user level, so they work in every project:
+Codex and Claude Code get a symlink to this folder, Kiro a copy (it ignores symlinked skills).
+
+```sh
+for agent in codex claude kiro; do python3 scripts/convert-skill.py skills/pdf-reader --global --target "$agent"; done
+```
+
+After a change to a skill, Codex and Claude Code see it at once through the link. Kiro's copy is a real file: run the
+Kiro line again with `--force` to replace it.
+
+`pdf-reader` keeps its PDFs and their text in `.pdf-reader/` at the project root (or `$PDF_READER_HOME`): the one
+place an agent's sandbox can always write, such as Codex's. The folder ignores itself in Git (its `.gitignore` holds
+`*`), and removing the last PDF deletes it. Each project indexes its own copy of a PDF. If the project is in a
+synced folder (iCloud Desktop, Dropbox), the text is synced with it. It needs `uv` (or `python3 -m pip install pypdf`) to add a PDF, and poppler's `pdftoppm` to render pages
+(macOS: `brew install poppler`).
+
+## Writing a skill: Jev to design, Osmani to audit
+
+1. **Design with the Jev paper** ([*Jev Engineering for Coding Agents*](https://jevforagents.com/media/Jev-Engineering-for-Coding-Agents.pdf),
+   September 2026), while you write. It is about what the agent loads, and when: a short map in `SKILL.md`, detail in
+   `references/` read only when a condition holds ("before flashing, read gotchas → flashing"), and small scripts that
+   print only the slice a question needs (a section of a long file, one page of a PDF). The description says when to
+   use the skill, trigger first.
+2. **Audit with Addy Osmani's [*Audit Your Agent Files*](https://www.oreilly.com/radar/audit-your-agent-files/)**
+   (O'Reilly Radar, 2026-12-11), once the draft works, and again when the agents or models change. Delete what the
+   agent does anyway; keep what it can't infer (the right checks, expensive or dangerous commands, what must stay
+   untouched, unusual conventions); one home per fact; and turn every rule that must always hold into a hook, a
+   permission or a test instead of prose. Then the **removal test**: ask three or four typical questions with and
+   without the skill and compare the answers. A skill that changes nothing goes.
+3. **Convert with `convert-skill.py`**, which prints [portability warnings](../scripts/convert-skill.md#portability-warnings)
+   for what each target agent won't understand. Fix the original, convert again.
+
+Design before the audit, because the audit needs something to cut against.
+
+**Not used: [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator).** Tried on the Hacktor Watch mentor
+skill (2026-12-14). For skills kept for your own agents, it adds little to the steps above:
+
+- Its `harness-check` (will each agent load the skill?) is where step 3's warnings come from: they implement its
+  Codex and Claude Code rules. What is left are agents not used here (Copilot, OpenCode, Hermes, ...). It also
+  follows a symlinked skill folder to its real path, so a skill in `.claude/skills` linked from `.agents/skills`
+  showed "Codex: not loaded" although Codex loads it through the link.
+- Its `quality-check` score (76/100 for the mentor skill) rewards adding `## Purpose`, `## Limitations` and
+  `## Troubleshooting` sections, a `run_script()` example and `metadata.author`/`tags`: the kind of text step 2 deletes.
+- Its Tier 3, an agent run with and without the skill, measures what the removal test checks by hand, but needs an
+  NVIDIA API key, Docker and a set of test tasks.
+
+It is the right tool for skills other people install, from a shared or public repository, checked in CI on every
+change: there the load check across many agents and the secret, license and script scans pay off.
+
+## What Codex taught us about skills written in Claude Code
+
+From running the Hacktor Watch mentor skill, written in Claude Code, in Codex (December 2026):
+
+| What happened | Rule | Checked by |
+|---|---|---|
+| The skill said to open a PDF page "with the Read tool" and `pages:`; Codex has neither | Name the action ("render the page with `pdftoppm`, open the PNG"), not one agent's tool | `convert-skill.py` warning |
+| A command used `backup/...` from the project root, while the skill said to run it from the skill folder: "No such file or directory" | Say which folder commands run from, and write every path from there. Agents start in the project root | `convert-skill.py` warning (when the skill names the skill folder) |
+| Allow/ask/deny rules lived in `.claude/settings.json`, which Codex doesn't read | Keep a one-paragraph version of the rules in the skill or `AGENTS.md` for other agents | by hand |
+| Repo rules lived in the skill, which loads only for its topic | Repo rules go in `AGENTS.md`; `CLAUDE.md` contains `@AGENTS.md` | by hand |
+| `.agents/skills/<name>` is a link to `.claude/skills/<name>`, plus Codex's `agents/openai.yaml` | Commit the original only; the link and `openai.yaml` are listed in `.git/info/exclude` | `convert-skill.py` |
+
+SkillEvaluator's harness profiles add what we didn't hit ourselves: `${CLAUDE_SKILL_DIR}`, `$ARGUMENTS`,
+`when_to_use` and `allowed-tools` are Claude Code only; Codex drops a skill whose `SKILL.md` starts with a BOM or has
+tabs or duplicate keys in its front matter, and keeps only the start and end of a `SKILL.md` over about 40 KB.
+`convert-skill.py` warns about all of them.

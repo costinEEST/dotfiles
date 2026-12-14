@@ -1,0 +1,47 @@
+---
+name: pdf-reader
+description: Read, search and cite long PDFs a page at a time. Use when the user gives a PDF file or link (book, paper, slides, datasheet, manual) to answer questions from, search, summarise or quote, instead of reading the whole file. Downloads it, indexes one text file per page, shows pages with printed and PDF page numbers, renders a page as an image, and removes it afterwards.
+---
+
+# Reading PDFs a page at a time
+
+Reading a whole PDF is slow and fills the context. Index it once, then search and read only the pages the question
+needs.
+
+`scripts/pdfread.py` is in the folder this SKILL.md was loaded from. Run it by that full path from anywhere; below,
+`pdfread.py` stands for `<this skill's folder>/scripts/pdfread.py`. Commands marked **uv** need pypdf: run them with
+`uv run --no-project pdfread.py ...` (uv fetches pypdf into its cache, nothing is installed). The others run with
+`python3 -I pdfread.py ...`. No uv: `python3 -m pip install pypdf`, then use `python3` for all. If uv can't write
+its cache (a sandbox), add `UV_CACHE_DIR=<project root>/.pdf-reader/.uv-cache` in front of the command.
+
+## Steps
+
+1. **Add the PDF (uv):** `pdfread.py add <URL or path> [--slug NAME]`. A URL is downloaded into the library; a local
+   file stays where it is. Prints the slug and the page count. A warning that most pages have no text means a scanned
+   PDF: search finds nothing, look at the pages with `render`.
+2. **Find the pages:** `pdfread.py search '<regex>' [--doc SLUG] [-C 2]`, case-insensitive. A hit reads
+   `manual p.93 (PDF 114)  3.2 Linker scripts`: printed page 93, page 114 of the file, in that section. Search names
+   and terms from the question; try synonyms before concluding something isn't there. `toc --doc SLUG` lists chapters
+   with pages. Front matter and the index are skipped unless `--all`.
+3. **Read the pages:** `pdfread.py show SLUG <PDF page> [--to <PDF page>]`, at most 10 pages per call. Code keeps its
+   indentation. When layout matters (tables, figures, diagrams, a code box): `pdfread.py render SLUG <PDF page>`
+   writes a PNG (needs poppler's `pdftoppm`) and prints its path; open that image. `images SLUG <PDF page>` (uv) saves
+   only the pictures embedded in the page.
+4. **Answer and cite:** use the printed page for the reader ("*Title*, p.93"), and add the PDF page when they will open
+   the file ("p.93 (PDF 114)").
+5. **Clean up when the user is done with it:** `pdfread.py remove SLUG` deletes the downloaded PDF and its text;
+   removing the last one deletes `.pdf-reader/` too. A local PDF the user gave stays. `list` shows what is in the
+   library and how much space it takes.
+
+## Rules
+
+- **Copyright.** Books and paid papers are someone's work: summarise in your own words, quote at most a sentence or
+  two, never paste long passages or whole listings, never copy the text out of `.pdf-reader/` into project files or
+  commits, and never send it to an outside service. Cite the page instead.
+- **Only the URLs the user gave** are downloaded. `add` refuses a file that isn't a PDF and anything over 500 MB.
+- The library is `.pdf-reader/` at the project root (the closest folder above with `.git`; outside Git, the current
+  folder), or `$PDF_READER_HOME`. Run the commands from inside the project. The library holds a `.gitignore` with
+  `*`, so nothing in it is committed; don't change that. One folder per PDF: `p0001.txt`..., `toc.md`, `meta.json`,
+  `source.pdf` when downloaded.
+- Page numbers come from the PDF's page labels; with none, from the printed number in the running header. If neither
+  exists, printed and PDF numbers are the same.
