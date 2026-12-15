@@ -21,8 +21,9 @@ PDF is downloaded again next time. If uv can't write its own cache, prefix the u
 ## Steps
 
 1. **Add the PDF (uv):** first `pdfread.py list`: a PDF already there needs no `add`, go to step 2. Else
-   `pdfread.py add <URL or path> [--slug NAME]`. A URL is downloaded into the library; a local
-   file stays where it is. Prints the slug and the page count. A warning that most pages have no text means a scanned
+   `pdfread.py add '<URL or path>' [--slug NAME]`, quoted. An http(s) URL is downloaded into the library; a local
+   file, given as a path or a `file://` link as the user pasted it, stays where it is. The slug and title come from
+   the PDF's own title when it has one; leave out `--slug` unless the user names one. Prints the slug and the page count. A warning that most pages have no text means a scanned
    PDF: search finds nothing, look at the pages with `render`.
 2. **Find the pages:** `pdfread.py search '<regex>' [--doc SLUG] [-C 2]`, case-insensitive. A hit reads
    `manual p.93 (PDF 114)  3.2 Linker scripts`: printed page 93, page 114 of the file, in that section. Search names

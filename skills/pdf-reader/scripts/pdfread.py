@@ -5,14 +5,15 @@
 # ///
 """Read long PDFs a page at a time: add, search, show, render, remove.
 
-`add` downloads a PDF (or takes a local one) into a library outside every project
-and turns it into one text file per page, with its table of contents and both page
+`add` downloads a PDF (or takes a local one, as a path or a file:// link) into the
+project's .pdf-reader/ library and turns it into one text file per page, with its table of contents and both page
 numbers. After that, `search`, `toc`, `show` and `list` read the text and need only
-Python. `images` and `render` show a page as pictures. `remove` deletes the PDF's
-folder when you are done.
+Python. `images` and `render` show a page as pictures. `remove` deletes one PDF's
+folder; the library stays.
 
     uv run --no-project pdfread.py add https://example.org/paper.pdf
     uv run --no-project pdfread.py add ~/Books/manual.pdf --slug manual
+    uv run --no-project pdfread.py add 'file:///Users/me/My%20Book.pdf'
     python3 -I pdfread.py list
     python3 -I pdfread.py search 'linker script' --doc manual -C 2
     python3 -I pdfread.py toc --doc manual
@@ -80,7 +81,37 @@ def need_pypdf(command: str):  # -> module
 
 
 def slugify(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower())[:40].strip("-") or "pdf"
+    slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    if len(slug) > 40:  # cut at a word, not inside one
+        slug = slug[:41].rsplit("-", 1)[0]
+    return slug or "pdf"
+
+
+def local_path(source: str) -> Path:
+    """A path, ~/path or file:// link (with %20 and the like) as an absolute path."""
+    if source.startswith("file:"):
+        url = urllib.parse.urlparse(source)
+        if url.netloc not in ("", "localhost"):
+            die(f"a file:// link to another computer can't be read: {source}")
+        return Path(urllib.request.url2pathname(url.path)).resolve()
+    return Path(source).expanduser().resolve()
+
+
+# A title that is really a file name or a placeholder, as some PDF writers leave it.
+JUNK_TITLE = re.compile(r"^(untitled|microsoft (word|powerpoint) - .*|.*\.(docx?|pptx?|pdf|indd|tex|dvi|qxd))$", re.I)
+
+
+def pdf_title(pdf: Path) -> str | None:
+    """The title the PDF gives itself, when it is a real one."""
+    pypdf = need_pypdf("add")
+    try:
+        title = str((pypdf.PdfReader(pdf).metadata or {}).get("/Title") or "").strip()
+    except Exception:  # unreadable metadata: fall back to the file name
+        return None
+    title = re.sub(r"\s+", " ", title)
+    if len(re.findall(r"[^\W\d_]", title)) < 3 or JUNK_TITLE.match(title):
+        return None
+    return title
 
 
 # ---------------------------------------------------------------- add, index (need pypdf)
@@ -228,10 +259,11 @@ def add(source: str, slug: str | None, title: str | None) -> None:
     if is_url:
         name = Path(urllib.parse.unquote(urllib.parse.urlparse(source).path)).stem
     else:
-        pdf = Path(source).expanduser().resolve()
+        pdf = local_path(source)
         if not pdf.is_file():
             die(f"no such file: {pdf}")
-        name = pdf.stem
+        source = str(pdf)  # the same file by path or by link is the same PDF
+        name = title or pdf_title(pdf) or pdf.stem
     slug = slugify(slug or name)
     folder = LIBRARY / slug
     meta_path = folder / "meta.json"
@@ -245,6 +277,7 @@ def add(source: str, slug: str | None, title: str | None) -> None:
             pdf = folder / "source.pdf"
             if not pdf.exists():
                 download(source, pdf)
+            name = title or pdf_title(pdf) or name
         index_pdf(pdf, folder, slug, title or name, source, force=False)
     except BaseException:
         if new:  # a failed first add leaves nothing behind
@@ -410,7 +443,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("add", help="download or take a PDF and index it (needs pypdf)")
-    a.add_argument("source", help="an http(s) URL or a local .pdf file")
+    a.add_argument("source", help="an http(s) URL, a local .pdf file or a file:// link to one")
     a.add_argument("--slug", help="short name for the commands (default: from the file name)")
     a.add_argument("--title", help="title shown in the contents")
     i = sub.add_parser("index", help="index again after the PDF changed (needs pypdf)")
