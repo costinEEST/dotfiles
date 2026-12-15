@@ -152,19 +152,28 @@ if [ "$skills" = 1 ]; then
   done
   # Codex and Claude Code get links to the folders here, so later edits need no re-run.
   # Kiro ignores linked skills and gets copies; --force replaces the copies an earlier run made.
-  # The rule's command reads --target <target>. Each agent's copy gets its own name filled
-  # in, and loses the line that says to replace it, so the command runs as written.
-  # A fixed folder: the rule's block records the file it came from, and a new random name
-  # each run would make every run rewrite the block.
-  tmp="${TMPDIR:-/tmp}"
-  tmp="${tmp%/}/dotfiles-install-rule"
-  rm -rf "$tmp"
-  mkdir -p "$tmp"
+  # Each agent's copy of the rule gets a Command section of its own: this clone's
+  # convert-skill.py with the agent's name, so it runs as written and downloads nothing.
+  # A private folder; convert-skill.py keeps a block whose text is unchanged, whatever
+  # file it came from.
+  tmp="$(mktemp -d)"
   [ "$dry" = 1 ] && trap 'rm -rf "$tmp"' EXIT
   for agent in codex claude kiro; do
     mkdir "$tmp/$agent"
-    sed -e '/^Replace `<target>`/{N;d;}' -e "s/<target>/$agent/g" "$repo/scripts/sync-skills-rule.md" \
-      >"$tmp/$agent/sync-skills-rule.md"
+    python3 - "$repo" "$agent" "$repo/scripts/sync-skills-rule.md" "$tmp/$agent/sync-skills-rule.md" <<'PY'
+import re, shlex, sys
+repo, agent, src, dest = sys.argv[1:]
+text = open(src, encoding="utf-8").read()
+command = (
+    "## Command\n\n"
+    "Run this from the project root. It is this machine's copy of `convert-skill.py`, so nothing is downloaded:\n\n"
+    f"```sh\npython3 {shlex.quote(repo + '/scripts/convert-skill.py')} --sync --target {agent}\n```\n\n"
+)
+text, n = re.subn(r"## Command\n.*?(?=^## )", lambda _m: command, text, count=1, flags=re.S | re.M)
+if n != 1:
+    sys.exit(f"error: no '## Command' section in {src}")
+open(dest, "w", encoding="utf-8").write(text)
+PY
     force=()
     [ "$agent" = kiro ] && force=(--force)
     echo "skills   for $agent"

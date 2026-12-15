@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -106,7 +107,7 @@ def install(dry: bool) -> int:
         print(f"error: {settings_path} is not a JSON object; the hook was not added", file=sys.stderr)
         return 1
 
-    command = f'python3 "{HERE / MARK}" run'
+    command = f"python3 {shlex.quote(str(HERE / MARK))} run"
     entries = settings.setdefault("hooks", {}).setdefault("SessionStart", [])
     ours = [h for e in entries for h in e.get("hooks", []) if MARK in h.get("command", "")]
     if ours and all(h["command"] == command for h in ours):

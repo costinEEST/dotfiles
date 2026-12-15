@@ -244,7 +244,7 @@ The instruction is a short Markdown rule, [`sync-skills-rule.md`](sync-skills-ru
 
 `convert-skill.py` can install the rule itself. It writes to the right place for each agent and operating system and adds the Kiro front matter. For Codex and Claude Code it replaces its own block in `AGENTS.md`/`CLAUDE.md` when you run it again. For Kiro the rule is a whole file, so after the rule changes, a re-run reports `conflict` and you need to add `--force` to replace it.
 
-`./install.sh --skills` does this for Codex and Kiro, `--force` for Kiro included, and fills each agent's name into the rule's command, so the command runs as written.
+`./install.sh --skills` does this for Codex and Kiro, `--force` for Kiro included. It replaces the rule's Command section in each agent's copy with the clone's `convert-skill.py` and the agent's own `--target`, so the command runs as written and downloads nothing. After moving the clone, run it again.
 
 Without a checkout of this repository (repeat with `claude` and `kiro`), the command keeps its `<target>` placeholder and the agent fills it in:
 
@@ -286,4 +286,6 @@ To see the output yourself, run the command for your agent in a terminal from th
 
 ### Security
 
-The rule makes the agent run a script downloaded from this repository whenever a project needs a skill converted or refreshed. Anyone who can change `main` can change what runs. To limit that, replace `main` in the URLs of the rule with a commit hash, or save `convert-skill.py` on the machine and change the command to `python3 <path>/convert-skill.py --sync --target <agent>`. For a private repository `curl` cannot download the script; use the local copy or `gh api` as shown above. The Claude Code hook runs the clone's copy, so it changes only when you `git pull`.
+A rule installed by `./install.sh --skills`, like the Claude Code hook, runs the clone's `convert-skill.py`, which changes only when you `git pull`.
+
+A rule installed without a checkout makes the agent run a script downloaded from this repository whenever a project needs a skill converted or refreshed. Anyone who can change `main` can change what runs. To limit that, replace `main` in the URLs of the rule with a commit hash, or save `convert-skill.py` on the machine and change the command to `python3 <path>/convert-skill.py --sync --target <agent>`. For a private repository `curl` cannot download the script; use the local copy or `gh api` as shown above.

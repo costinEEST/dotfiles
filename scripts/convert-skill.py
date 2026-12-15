@@ -1100,10 +1100,12 @@ class Target:
     ) -> list[Action]:
         """Copy a skill: SKILL.md plus every bundled file this agent can use."""
         base = self.skills_dir() / name
-        # SKILL.md is the file that must not be clobbered silently, unless this
-        # script generated it in an earlier run.
+        # No file of the skill is clobbered silently (an edited helper script counts too),
+        # unless this script generated it, or its folder, in an earlier run. Ownership is
+        # checked per file: in a folder that already existed, only the files it added are listed.
+        skill_md = base / "SKILL.md"
         actions: list[Action] = [
-            Write(base / "SKILL.md", text.encode("utf-8"), exclusive=not self.is_owned(base), group=base)
+            Write(skill_md, text.encode("utf-8"), exclusive=not self.is_owned(skill_md), group=base)
         ]
         for rel in sorted(files):
             if rel in self.foreign_files:
@@ -1116,7 +1118,8 @@ class Target:
             data = files[rel]()
             # Keep scripts runnable: honour the source exec bit, or a #! line.
             is_exec = rel in executable or data.startswith(b"#!")
-            actions.append(Write(base.joinpath(*parts), data, executable=is_exec, group=base))
+            dest = base.joinpath(*parts)
+            actions.append(Write(dest, data, executable=is_exec, exclusive=not self.is_owned(dest), group=base))
         return actions
 
     def rule(self, rule: Rule) -> list[Action]:
@@ -1445,11 +1448,16 @@ def render_block(block: Block, existing: str) -> str:
     end = f"<!-- END converted-rule: {block.name} -->"
     new = f"{begin}\n{block.body.strip()}\n{end}"
     pattern = re.compile(
-        r"<!-- BEGIN converted-rule: " + re.escape(block.name) + r"(?: [^\n]*)? -->.*?"
+        r"<!-- BEGIN converted-rule: " + re.escape(block.name) + r"(?: [^\n]*)? -->\n?(.*?)\n?"
         r"<!-- END converted-rule: " + re.escape(block.name) + r" -->",
         re.S,
     )
-    if pattern.search(existing):
+    found = pattern.search(existing)
+    if found and found.group(1).strip() == block.body.strip():
+        # Same rule text: keep the block, even if it was converted from another file
+        # (install.sh converts the rule from a new temporary copy each time).
+        return existing
+    if found:
         # lambda: the replacement text must not be scanned for backslash escapes
         return pattern.sub(lambda _m: new, existing, count=1)
     if not existing.strip():
@@ -1859,7 +1867,8 @@ def main(argv: list[str] | None = None) -> int:
                 continue  # e.g. a folder that only holds symlinks
             die(f"nothing to convert in {src}: no SKILL.md and no recognised rule files")
         skills += s
-        rules += r
+        if args.sync is None:
+            rules += r  # --sync converts skills only, never an AGENTS.md found next to them
         protected |= tree.local_paths
 
     if args.sync is not None:
