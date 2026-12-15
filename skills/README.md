@@ -30,17 +30,22 @@ tesseract-ocr`). An old `.doc` is converted with macOS's `textutil`, else LibreO
 
 ## Writing a skill: Jev to design, Osmani to audit
 
-1. **Design with the Jev paper** ([*Jev Engineering for Coding Agents*](https://jevforagents.com/media/Jev-Engineering-for-Coding-Agents.pdf),
-   September 2026), while you write. It is about what the agent loads, and when: a short map in `SKILL.md`, detail in
-   `references/` read only when a condition holds ("before flashing, read gotchas → flashing"), and small scripts that
-   print only the slice a question needs (a section of a long file, one page of a PDF). The description says when to
-   use the skill, trigger first.
+1. **Design with the Jev paper** ([*Jev Engineering for Coding
+   Agents*](https://jevforagents.com/media/Jev-Engineering-for-Coding-Agents.pdf), September 2026), while you write. It
+   is a note on designing an agent, not a guide to skills, but three of its points decide what goes where. Text loaded
+   in every session is paid for on every turn (system prompt, tool schemas and `AGENTS.md`: 5–12% of tokens, its
+   estimate for a typical CLI session), so keep always-on rules short. Show a cheap map first and the detail only when
+   it is chosen (its "tiered disclosure"): a short `SKILL.md`, detail in files it names. Attach instructions to the
+   condition that needs them (its "conditional instructions", such as a footguns file per folder), not to the whole
+   session. It also finds that reading, searching and command output take most of a session's tokens; hence our rule,
+   not the paper's, that a skill's scripts print only the slice a question needs (one page of a PDF, one section).
 2. **Audit with Addy Osmani's [*Audit Your Agent Files*](https://www.oreilly.com/radar/audit-your-agent-files/)**
-   (O'Reilly Radar, 2026-12-11), once the draft works, and again when the agents or models change. Delete what the
-   agent does anyway; keep what it can't infer (the right checks, expensive or dangerous commands, what must stay
-   untouched, unusual conventions); one home per fact; and turn every rule that must always hold into a hook, a
-   permission or a test instead of prose. Then the **removal test**: ask three or four typical questions with and
-   without the skill and compare the answers. A skill that changes nothing goes.
+   (O'Reilly Radar, 2026-12-11), once the draft works, and again when the agents or models change. Delete what the agent
+   does anyway; keep what it can't infer (the right checks, expensive or dangerous commands, what must stay untouched,
+   unusual conventions); one home per fact; and turn every rule that must always hold into a hook, a permission or a
+   test instead of prose. Check that each description starts with when to use the skill, the trigger first, since the
+   description is all an agent sees before it loads the skill. Then the **removal test**: ask three or four typical
+   questions with and without the skill and compare the answers. A skill that changes nothing goes.
 3. **Convert with `convert-skill.py`**, which prints [portability warnings](../scripts/convert-skill.md#portability-warnings)
    for what each target agent won't understand. Fix the original, convert again.
 
