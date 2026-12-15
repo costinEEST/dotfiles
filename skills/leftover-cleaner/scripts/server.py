@@ -100,15 +100,20 @@ class Session:
             lines = [ln for ln in str(body.get("folders", "")).splitlines() if ln.strip()]
             if not lines:
                 errors["folders"] = "Type at least one folder, one per line, or choose My home folder."
+            example = (suggested_folders() or ["~/Desktop/github"])[0]
             bad = []
             for ln in lines:
+                hint = guard.folder_hint(ln, example)
+                if hint:
+                    bad.append(hint)
+                    continue
                 p, why = guard.check_root(ln)
                 if p:
                     roots.append(p)
                 else:
-                    bad.append(why)
+                    bad.append(f"Can't scan {why}.")
             if bad:
-                errors["folders"] = "Can't scan: " + "; ".join(bad) + "."
+                errors["folders"] = " ".join(bad)
         else:
             roots = [guard.norm(kinds.HOME)]
         skip = []

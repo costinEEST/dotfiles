@@ -151,6 +151,36 @@ function restore() {
   }
 }
 
+// The same rules as guard.folder_hint on the server, so the hint comes as soon as you leave the box.
+function folderHint(line) {
+  const raw = line.trim();
+  if (!raw) return "";
+  const example = state.config.suggested[0] || "~/Desktop/github";
+  const name = raw.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+  const kind = state.config.kinds.find((k) => k.names.includes(name));
+  if (kind) {
+    const group = state.config.groups.find((g) => g.id === kind.group);
+    return `“${raw}” is a kind of leftover, not a folder to look in. To find every ${name} folder, tick ` +
+      `“${kind.label}” under “${group.label}”, and type here the folder that holds your projects, ` +
+      `such as ${example}, or choose My home folder.`;
+  }
+  if (!/^(~|\/|\\|[A-Za-z]:[\\/])/.test(raw)) {
+    return `“${raw}” is a relative path, and the cleaner doesn't know which folder it starts from. ` +
+      `Start it with ~/ or /, such as ${example}.`;
+  }
+  return "";
+}
+
+function checkFolders() {
+  const box = $("#folders");
+  const hints = box.value.split("\n").map(folderHint).filter(Boolean);
+  if (!hints.length) return;
+  const error = $("#folders-error");
+  error.textContent = hints.join(" ");
+  error.hidden = false;
+  box.setAttribute("aria-invalid", "true"); // read with the box, through aria-describedby
+}
+
 const FIELD_FOR = { folders: "folders", skip: "skip", patterns: "patterns", kinds: null, form: null };
 
 function clearErrors() {
@@ -546,6 +576,7 @@ async function init() {
   const form = $("#scan-form");
   form.addEventListener("submit", startScan);
   form.addEventListener("change", save);
+  $("#folders").addEventListener("change", checkFolders); // on leaving the box after a change, not while typing
   $("#folders").addEventListener("input", (e) => {
     if (e.target.value.trim()) $("#where-folders").checked = true;
     if (e.target.getAttribute("aria-invalid")) { e.target.removeAttribute("aria-invalid"); $("#folders-error").hidden = true; }

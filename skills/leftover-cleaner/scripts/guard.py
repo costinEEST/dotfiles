@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -133,6 +134,30 @@ def same(a: Path, b: Path) -> bool:
 
 def is_system(path: Path) -> bool:
     return any(same(path, s) for s in SYSTEM) or (MAC and is_under(path, Path("/System")))
+
+
+def folder_hint(text: str, example: str = "~/Desktop/github") -> str:
+    """A sentence for a line typed where a folder to scan goes that is really something else, or "".
+
+    The page has the same rules in page.js (folderHint), to say it as soon as the user leaves the box.
+    """
+    from kinds import GROUPS, NAME_KINDS  # here, not at the top: kinds imports nothing from guard
+
+    raw = text.strip()
+    name = re.split(r"[/\\]", raw.rstrip("/\\"))[-1]
+    if name in NAME_KINDS:
+        kind = NAME_KINDS[name][0]
+        return (
+            f"“{raw}” is a kind of leftover, not a folder to look in. To find every {name} folder, tick "
+            f"“{kind.label}” under “{GROUPS[kind.group][0]}”, and type here the folder that holds your projects, "
+            f"such as {example}, or choose My home folder."
+        )
+    if raw and not (raw.startswith(("~", "/", "\\")) or re.match(r"^[A-Za-z]:[/\\]", raw)):
+        return (
+            f"“{raw}” is a relative path, and the cleaner doesn't know which folder it starts from. "
+            f"Start it with ~/ or /, such as {example}."
+        )
+    return ""
 
 
 def check_root(text: str) -> tuple[Path | None, str]:

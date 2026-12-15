@@ -480,6 +480,14 @@ def match(folder: Path, enabled: set[str]) -> Kind | None:
 def describe() -> list[dict]:
     """The kinds as the page shows them."""
     return [
-        {"id": k.id, "group": k.group, "label": k.label, "hint": k.hint, "restore": k.restore, "default": k.default}
+        {
+            "id": k.id,
+            "group": k.group,
+            "label": k.label,
+            "hint": k.hint,
+            "restore": k.restore,
+            "default": k.default,
+            "names": list(k.names),
+        }
         for k in KINDS
     ]

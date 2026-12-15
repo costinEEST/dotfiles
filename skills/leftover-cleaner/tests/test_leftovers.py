@@ -168,6 +168,16 @@ class GuardTest(Fixture):
             self.assertEqual(status, "refused")
         self.assertTrue((folder / "new-work").is_dir())
 
+    def test_hints_for_what_isnt_a_folder_to_scan(self) -> None:
+        self.assertIn("kind of leftover", guard.folder_hint("./node_modules"))
+        self.assertIn("tick “node_modules”", guard.folder_hint("~/web/node_modules/"))
+        self.assertIn("relative path", guard.folder_hint("projects"))
+        self.assertEqual(guard.folder_hint(str(self.root)), "")
+        self.assertEqual(guard.folder_hint("~/Desktop/github"), "")
+        session = server.Session()
+        _, errors = session.parse({"where": "folders", "folders": "./node_modules", "kinds": ["node_modules"]})
+        self.assertIn("kind of leftover", errors["folders"])
+
     def test_roots(self) -> None:
         self.assertEqual(guard.check_root(str(self.root))[0], self.root)
         self.assertIsNone(guard.check_root("/")[0])
