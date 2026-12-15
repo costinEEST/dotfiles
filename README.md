@@ -5,6 +5,7 @@ one agent's skills work in the others.
 
 - [Set up a machine](#set-up-a-machine)
 - [Update](#update)
+- [Claude Code's SessionStart hook](#claude-codes-sessionstart-hook)
 - [`install.sh` options](#installsh-options)
 - [Settings for one machine only](#settings-for-one-machine-only)
 - [What is in the repository](#what-is-in-the-repository)
@@ -26,7 +27,8 @@ cd dotfiles
 Add `--brew` or `--apps` on a new Mac (see [options](#installsh-options)).
 
 The files in your home folder become links to the clone, so keep the clone where it is. If you move it, run
-`./install.sh` again from its new place: the old links are renamed to `<name>.bak-<date>` and new ones are made.
+`./install.sh --skills` again from its new place: the old links are renamed to `<name>.bak-<date>` and new ones are
+made, and the skill links and Claude Code's hook get the new path.
 
 ## Update
 
@@ -47,9 +49,29 @@ installs what converts a project's skills for each agent (see below):
 
 Skills of a project, in its own `.agents/skills`, `.claude/skills` or `.kiro/skills` folder, are converted when a
 session starts. Codex and Kiro get the [sync-skills rule](scripts/sync-skills-rule.md), which tells the agent to run
-the conversion. Claude Code gets a `SessionStart` hook in `~/.claude/settings.json`, which runs it without the model:
-no instructions in every session's context, and no download. See
+the conversion. Claude Code gets [a hook](#claude-codes-sessionstart-hook) that runs it without the model. See
 [Make agents convert skills on their own](scripts/convert-skill.md#make-agents-convert-skills-on-their-own).
+
+## Claude Code's SessionStart hook
+
+`./install.sh --skills` changes two files in `~/.claude` (or `$CLAUDE_CONFIG_DIR`):
+
+- **`settings.json`** gets a `SessionStart` hook that runs [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py)
+  from the clone. Your other settings are kept; a second run reports `ok`.
+- **`CLAUDE.md`** loses the sync-skills rule's block, which the hook replaces. When the block was all the file held,
+  the file is deleted.
+
+When a session starts in a project that has another agent's skills, the hook makes them available in
+`.claude/skills`, using the clone's `convert-skill.py`: no download, no approval, and no rule in every session's
+context. It is silent unless it added or refreshed a skill, or failed; then Claude Code shows you the lines, and the
+model gets them too. A skill added this way may load only in the next session.
+
+- **Check it:** `/hooks`, in Claude Code in a terminal, lists it.
+- **Turn it off:** delete the `SessionStart` entry whose command names `sync-skills-hook.py` from `settings.json`.
+  `./install.sh --skills` adds it back.
+
+How it differs from the rule, in detail:
+[Claude Code: a hook instead of the rule](scripts/convert-skill.md#claude-code-a-hook-instead-of-the-rule).
 
 ## `install.sh` options
 
@@ -101,6 +123,7 @@ show up in `git status`: move them to `~/.zshrc.local`.
 | [`skills/leftover-cleaner/SKILL.md`](skills/leftover-cleaner/SKILL.md) | Freeing disk space from `node_modules`, build folders, caches and containers; its commands and tests. |
 | [`scripts/convert-skill.md`](scripts/convert-skill.md) | Every option of `convert-skill.py`: converting a project, running it from GitHub without a clone, what to commit. |
 | [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The command Codex and Kiro run, Windows included. |
+| [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py) | What Claude Code's hook does; its docstring lists its two commands. |
 
 ## Checks before a commit
 
