@@ -41,13 +41,14 @@ languages. Pages are rendered with poppler's pdftoppm.
 Library: $DOCUMENT_READER_HOME, else .document-reader/ in the project: the closest folder
 above the current one that has .git, or the current folder outside Git. It ignores itself
 in Git (a .gitignore holding `*`), and an agent's sandbox can always write there. One
-folder per document: source.* (when downloaded), p0001.txt..., toc.md, meta.json, img/,
-render/. A .pdf-reader/ library from before the rename is moved here.
+folder per document: source.* (when downloaded), meta.json, text-*/ (p0001.txt..., toc.md;
+meta.json names the current one), img/, render/. A .pdf-reader/ library from before the rename is moved here.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -55,6 +56,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -154,10 +156,36 @@ def download(url: str, folder: Path) -> Path:
     return dest
 
 
+@contextlib.contextmanager
+def one_writer(slug: str):
+    """One process at a time adds, indexes or removes a document; a second waits, then finds it
+    up to date. The lock is a file next to the document's folder, so it outlives a failed first
+    add, and it goes with the process, so a crash leaves none behind."""
+    make_library()
+    with open(LIBRARY / f".{slug}.lock", "a+b") as f:
+        if os.name == "nt":
+            import msvcrt
+
+            while True:
+                try:
+                    msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)  # gives up after 10 s: try again
+                    break
+                except OSError:
+                    continue
+        else:
+            import fcntl
+
+            fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
 def index_doc(path: Path, folder: Path, slug: str, title: str, source: str, force: bool, options: dict) -> None:
+    """Index a document. The caller holds one_writer(slug)."""
     fmt = detect(path)
     meta_path = folder / "meta.json"
-    stamp: dict = {"file": str(path), "size": path.stat().st_size, "mtime": int(path.stat().st_mtime)}
+    st = path.stat()
+    # Nanoseconds: an edit within the same second that keeps the size must still count as a change.
+    stamp: dict = {"file": str(path), "size": st.st_size, "mtime_ns": st.st_mtime_ns}
     if fmt == "pdf":
         from readers.ocr import pick_engine
 
@@ -165,28 +193,50 @@ def index_doc(path: Path, folder: Path, slug: str, title: str, source: str, forc
         if options["ocr"] != "off":
             options["engine"] = pick_engine(options["engine"])
             stamp["ocr_lang"], stamp["ocr_engine"] = options["lang"], options["engine"]
-    if not force and meta_path.exists():
-        meta = json.loads(meta_path.read_text())
-        if all(meta.get(k) == v for k, v in stamp.items()):
-            print(f"{slug}: up to date ({units_of(meta)} {meta.get('unit', 'page')}s)")
-            return
-    extract = reader(fmt).read(path, folder, options)
-    units = extract.units
-    if not any(unit.text for unit in units):
-        print(f"warning: {slug} has no text at all", file=sys.stderr)
-    for old in folder.glob("p*.txt"):
-        old.unlink()
-    for i, unit in enumerate(units, 1):
-        (folder / f"p{i:04d}.txt").write_text(f"[{unit.label}]\n{unit.text}\n")
-    toc = [{**t, "label": units[t["n"] - 1].label} for t in extract.toc if 1 <= t["n"] <= len(units)]
-    meta = {**stamp, "format": fmt, "unit": extract.kind, "slug": slug, "title": title, "source": source}
-    meta.update({"units": len(units), **extract.extra, "toc": toc})
-    meta_path.write_text(json.dumps(meta, indent=1, ensure_ascii=False))
-    lines = [f"# {title}", "", f"{len(units)} {extract.kind}s ({fmt}). Unit: title.", ""]
-    lines += [f"{'  ' * t['depth']}- {t['label']}: {t['title']}" for t in toc]
-    if not toc:
-        lines.append("(no table of contents)")
-    (folder / "toc.md").write_text("\n".join(lines) + "\n")
+    old_meta = json.loads(meta_path.read_text()) if meta_path.exists() else None
+    if not force and old_meta and all(old_meta.get(k) == v for k, v in stamp.items()):
+        print(f"{slug}: up to date ({units_of(old_meta)} {old_meta.get('unit', 'page')}s)")
+        return
+    # Each index gets a folder of its own: its text, and the .docx or .epub a .doc or MOBI was
+    # converted to. meta.json names it, and replacing meta.json is the one switch: before it
+    # the old index is whole, after it the new one, whatever fails in between.
+    text_name = f"text-{time.time_ns()}"
+    text = folder / text_name
+    text.mkdir()
+    try:
+        extract = reader(fmt).read(path, text, options)
+        units = extract.units
+        if not any(unit.text for unit in units):
+            print(f"warning: {slug} has no text at all", file=sys.stderr)
+        for i, unit in enumerate(units, 1):
+            (text / f"p{i:04d}.txt").write_text(f"[{unit.label}]\n{unit.text}\n")
+        toc = [{**t, "label": units[t["n"] - 1].label} for t in extract.toc if 1 <= t["n"] <= len(units)]
+        meta = {**stamp, "format": fmt, "unit": extract.kind, "slug": slug, "title": title, "source": source}
+        meta.update({"units": len(units), **extract.extra, "toc": toc, "text": text_name})
+        lines = [f"# {title}", "", f"{len(units)} {extract.kind}s ({fmt}). Unit: title.", ""]
+        lines += [f"{'  ' * t['depth']}- {t['label']}: {t['title']}" for t in toc]
+        if not toc:
+            lines.append("(no table of contents)")
+        (text / "toc.md").write_text("\n".join(lines) + "\n")
+        new_meta = folder / f"meta.json.{os.getpid()}.new"
+        new_meta.write_text(json.dumps(meta, indent=1, ensure_ascii=False))
+    except BaseException:  # a reader that stopped (die(), Ctrl-C) leaves no half-made index
+        shutil.rmtree(text, ignore_errors=True)
+        raise
+    # The switch, outside the cleanup above: once it is done, nothing may delete the new index.
+    # Should it fail itself, the unused folder goes at the next index.
+    os.replace(new_meta, meta_path)
+    # Keep the index just replaced, for a reader that started before the switch; delete older
+    # ones, and the files of an index from before text folders once a text folder replaced it.
+    previous = (old_meta or {}).get("text")
+    for old in folder.glob("meta.json.*.new"):  # from a run that stopped just before its switch
+        old.unlink(missing_ok=True)
+    for old in folder.glob("text-*"):
+        if old.name not in (text_name, previous):
+            shutil.rmtree(old, ignore_errors=True)
+    if previous:
+        for old in [*folder.glob("p*.txt"), folder / "toc.md", folder / "converted.docx", folder / "converted.epub"]:
+            old.unlink(missing_ok=True)
     by_ocr = f", {len(extract.extra['ocr'])} read with OCR" if extract.extra.get("ocr") else ""
     print(f"{slug}: {len(units)} {extract.kind}s{by_ocr}, {len(toc)} contents entries -> {folder}")
 
@@ -213,23 +263,25 @@ def add(source: str, slug: str | None, title: str | None, options: dict) -> None
         source = str(path)  # the same file by path or by link is the same document
         name = title or reader(detect(path)).title(path) or path.stem
     slug = slugify(slug or name)
-    folder = LIBRARY / slug
-    meta_path = folder / "meta.json"
-    if meta_path.exists() and json.loads(meta_path.read_text()).get("source") != source:
-        die(f"'{slug}' is already used by {json.loads(meta_path.read_text())['source']}; pass --slug")
-    new = not folder.exists()
-    make_library()
-    folder.mkdir(exist_ok=True)
-    try:
-        if is_url:
-            found = [f for f in folder.glob("source.*") if f.suffix != ".part"]
-            path = found[0] if found else download(source, folder)
-            name = title or reader(detect(path)).title(path) or name
-        index_doc(path, folder, slug, title or name, source, False, options)
-    except BaseException:
-        if new:  # a failed first add leaves nothing behind
-            shutil.rmtree(folder, ignore_errors=True)
-        raise
+    with one_writer(slug):  # from the check below to the end: two adds of one slug take turns
+        folder = LIBRARY / slug
+        meta_path = folder / "meta.json"
+        if meta_path.exists() and json.loads(meta_path.read_text()).get("source") != source:
+            die(f"'{slug}' is already used by {json.loads(meta_path.read_text())['source']}; pass --slug")
+        new = not folder.exists()
+        folder.mkdir(exist_ok=True)
+        try:
+            if is_url:
+                found = [f for f in folder.glob("source.*") if f.suffix != ".part"]
+                path = found[0] if found else download(source, folder)
+                name = title or reader(detect(path)).title(path) or name
+            index_doc(path, folder, slug, title or name, source, False, options)
+        except BaseException:
+            # A failed first add leaves nothing behind; one stopped after its index was published
+            # (meta.json is there) has succeeded, and stays.
+            if new and not meta_path.exists():
+                shutil.rmtree(folder, ignore_errors=True)
+            raise
 
 
 def reindex(only: str | None, force: bool, options: dict) -> None:
@@ -243,7 +295,8 @@ def reindex(only: str | None, force: bool, options: dict) -> None:
             "lang": options["lang"] or doc.meta.get("ocr_lang", "eng"),
             "engine": options["engine"] or doc.meta.get("ocr_engine", "auto"),
         }
-        index_doc(path, doc.folder, doc.slug, doc.meta["title"], doc.meta["source"], force, chosen)
+        with one_writer(doc.slug):
+            index_doc(path, doc.folder, doc.slug, doc.meta["title"], doc.meta["source"], force, chosen)
 
 
 # ---------------------------------------------------------------- list, search, toc, show (stdlib only)
@@ -256,6 +309,24 @@ class Doc:
     slug: str
     meta: dict
     folder: Path
+
+    @property
+    def text(self) -> Path:
+        """The folder of the index's text files: its text-* folder, or the document's own (older indexes)."""
+        return self.folder / self.meta.get("text", "")
+
+    def page(self, n: int) -> Path:
+        return self.text / f"p{n:04d}.txt"
+
+    def read(self, name: str) -> str:
+        """A file of the index. When a reindex has replaced the index since this one was read, and
+        cleaned it up, read the current one instead."""
+        try:
+            return (self.text / name).read_text()
+        except FileNotFoundError:
+            self.meta = json.loads((self.folder / "meta.json").read_text())
+            self.__post_init__()
+            return (self.text / name).read_text()
 
     def __post_init__(self) -> None:
         """Read a library entry indexed by pdf-reader as if it were indexed now."""
@@ -346,7 +417,7 @@ def search(pattern: str, only: str | None, context: int, limit: int, everything:
         hits = 0
         units = range(1, doc.meta["units"] + 1) if everything else doc.body()
         for n in units:
-            lines = (doc.folder / f"p{n:04d}.txt").read_text().splitlines()
+            lines = doc.read(f"p{n:04d}.txt").splitlines()
             header, body = lines[0], lines[1:]
             joined = hyphen_joined(body)
             matched = [i for i, line in enumerate(body) if rx.search(line) or across(rx, line, joined[i])]
@@ -373,7 +444,7 @@ def search(pattern: str, only: str | None, context: int, limit: int, everything:
 
 def toc(only: str | None) -> None:
     for doc in documents(only):
-        print((doc.folder / "toc.md").read_text())
+        print(doc.read("toc.md"))
 
 
 def unit_range(doc: Doc, first: int, last: int | None) -> range:
@@ -388,7 +459,7 @@ def unit_range(doc: Doc, first: int, last: int | None) -> range:
 def show(slug: str, first: int, last: int | None) -> None:
     doc = documents(slug)[0]
     for n in unit_range(doc, first, last):
-        print((doc.folder / f"p{n:04d}.txt").read_text())
+        print(doc.read(f"p{n:04d}.txt"))
 
 
 # ---------------------------------------------------------------- units as pictures
@@ -442,8 +513,9 @@ def images(slug: str, n: int) -> None:
     elif doc.meta["format"] == "tex":
         saved = []
     else:  # the zip the pictures are in: the file itself, or the EPUB/DOCX it was converted to
-        archive = doc.folder / doc.meta["converted"] if "converted" in doc.meta else Path(doc.meta["file"])
-        saved = zip_images(archive, (doc.folder / f"p{n:04d}.txt").read_text(), out, n)
+        page = doc.read(f"p{n:04d}.txt")  # first: it may move doc to the current index
+        archive = doc.text / doc.meta["converted"] if "converted" in doc.meta else Path(doc.meta["file"])
+        saved = zip_images(archive, page, out, n)
     for path in saved:
         print(path)
     if not saved:
@@ -457,7 +529,8 @@ def images(slug: str, n: int) -> None:
 def remove(slug: str) -> None:
     """Delete a document's folder: its text, pictures and, when downloaded, the file. A local file stays."""
     doc = documents(slug)[0]
-    shutil.rmtree(doc.folder)
+    with one_writer(doc.slug):
+        shutil.rmtree(doc.folder)
     kept = "" if doc.meta["file"].startswith(str(doc.folder)) else f" (your file stays at {doc.meta['file']})"
     print(f"removed {doc.folder}{kept}")
 

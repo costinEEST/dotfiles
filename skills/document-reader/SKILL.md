@@ -67,8 +67,8 @@ Every document is split into numbered units; commands take that number, and each
   500 MB.
 - The library is `.document-reader/` at the project root (the closest folder above with `.git`; outside Git, the
   current folder); `$DOCUMENT_READER_HOME` is for the user to set, not you. It holds a `.gitignore` with `*`, so
-  nothing in it is committed; don't change that. One folder per document: `p0001.txt`..., `toc.md`, `meta.json`,
-  `source.*` when downloaded, `converted.*` for a .doc or MOBI. A `.pdf-reader/` library from before the rename is
-  moved there on the first run, with its books.
+  nothing in it is committed; don't change that. One folder per document: `meta.json`, `text-*/p0001.txt`...,
+  `text-*/toc.md`, `source.*` when downloaded, `converted.*` for a .doc or MOBI. A `.pdf-reader/` library from before
+  the rename is moved there on the first run, with its books.
 - PDF page numbers come from the PDF's page labels; with none, from the printed number in the running header. If
   neither exists, printed and PDF numbers are the same.
