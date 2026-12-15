@@ -18,6 +18,9 @@ const state = {
   scanned: false, // results are on the page, so browser Back and Forward can return to them
   abandoned: false, // the scan was left with browser Back: keep its results without jumping to them
   finished: false,
+  rows: new Map(), // item id → its table row, made once per scan
+  filter: "", // show only locations containing this
+  refreshers: [], // bring each section's Select all count up to date
   pending: [], // the items the open dialog is about
   pendingScope: false, // the open dialog is system prune's own confirmation
 };
@@ -48,6 +51,17 @@ function size(n) {
 
 function total(items) {
   return items.reduce((s, i) => s + (i.size || 0), 0);
+}
+
+// The size of some items, saying so when some sizes are unknown (a tool may not report one): never 0 B for unknown.
+// In a sentence ("Deleting freed …") the known total is "about"; as a label it is the bare figure.
+function amount(items, sentence = false) {
+  const known = items.filter((i) => i.size != null);
+  const unknown = items.length - known.length;
+  if (items.length && !known.length) return sentence ? "an unknown amount" : "size unknown";
+  const figure = size(total(known));
+  if (unknown) return `at least ${figure}, plus ${plural(unknown, "item")} of unknown size`;
+  return sentence ? `about ${figure}` : figure;
 }
 
 function plural(n, one, many = one + "s") {
@@ -318,49 +332,109 @@ function fillResults(data) {
   state.byId = new Map(state.items.map((i) => [i.id, i]));
   state.selected.clear();
   state.removed.clear();
+  // One row per item, made once: views and the filter move these rows, so a checkbox, a status line or focus
+  // inside a row survives them. A row behind "Show more" exists too, so removing it can update it.
+  state.rows = new Map(state.items.map((i) => [i.id, row(i)]));
+  state.filter = "";
+  $("#filter").value = "";
   const stopped = data.progress?.phase === "cancelled";
-  const bytes = total(state.items);
   const heading = $("#results-heading");
   heading.textContent = `3. ${stopped ? "Found before you stopped the scan" : "What was found"}: ` +
-    `${plural(state.items.length, "leftover")}, ${size(bytes)}`;
+    `${plural(state.items.length, "leftover")}, ${amount(state.items)}`;
   $("#results-summary").textContent = data.error ||
     (state.items.length
-      ? `The scan took ${data.seconds < 1 ? "less than a second" : `${Math.round(data.seconds)} seconds`}. Largest first in each group. Select what to remove, then press Remove selected.`
+      ? `The scan took ${data.seconds < 1 ? "less than a second" : `${Math.round(data.seconds)} seconds`}. Select what to remove, then press Remove selected.`
       : "Nothing matched your choices. Try a smaller minimum size, more kinds or other folders.");
+  $("#size-meaning").hidden = state.items.length === 0;
   const notes = $("#notes");
   notes.replaceChildren(...(data.progress?.notes || []).map((n) => el("li", { text: n })));
-
-  const groups = $("#groups");
-  groups.replaceChildren();
-  const byKind = new Map();
-  for (const item of state.items) {
-    if (!byKind.has(item.kind)) byKind.set(item.kind, []);
-    byKind.get(item.kind).push(item);
-  }
-  for (const [kind, items] of byKind) groups.append(groupSection(kind, items));
-
+  fillUnread(data.progress);
+  $(".view-tools").hidden = state.items.length === 0;
   state.scanned = true;
+  render();
   updateSelection();
 }
 
-function groupSection(kindId, items) {
-  const k = kindInfo(kindId);
-  const id = `group-${kindId}`;
-  const selectable = items.filter((i) => i.selectable && !i.alone);
-  const section = el("section", { class: "group", "aria-labelledby": `${id}-title`, id },
-    el("h3", { id: `${id}-title`, text: `${k.label}: ${plural(items.length, "item")}, ${size(total(items))}` }),
-    k.hint ? el("p", { class: "hint", text: k.hint }) : null,
-    k.restore ? el("p", { class: "hint", text: `To get it back: ${k.restore}` }) : null);
-  if (selectable.length) {
-    section.append(el("div", { class: "group-tools" },
-      el("button", { type: "button", class: "small", onclick: () => selectGroup(items, true) },
-        `Select all ${selectable.length}`, el("span", { class: "visually-hidden", text: ` in ${k.label}` })),
-      el("button", { type: "button", class: "small", onclick: () => selectGroup(items, false) },
-        "Select none", el("span", { class: "visually-hidden", text: ` in ${k.label}` }))));
+// The folders the scan couldn't list: whatever is in them wasn't looked at, so an empty result may not mean empty.
+function fillUnread(progress) {
+  const host = $("#unread");
+  const count = progress?.unread_count || 0;
+  host.replaceChildren();
+  if (!count) return;
+  const shown = progress.unread || [];
+  host.append(el("details", { class: "unread" },
+    el("summary", { text: `The scan couldn't read ${plural(count, "folder")}, so what is in ${count === 1 ? "it" : "them"} wasn't looked at` }),
+    el("p", { class: "hint", text: "Usually folders your user may not open, or that macOS protects until you allow access." }),
+    el("ul", {}, shown.map((u) => el("li", {}, el("code", { text: shortPath(u) })))),
+    count > shown.length ? el("p", { text: `and ${plural(count - shown.length, "more")}.` }) : null));
+}
+
+function matches(item) {
+  const f = state.filter.trim().toLowerCase();
+  return !f || label(item).toLowerCase().includes(f) || (item.path || "").toLowerCase().includes(f);
+}
+
+// Lays out the sections for the view and the filter, moving the rows made by fillResults.
+function render() {
+  const view = $('input[name="view"]:checked').value;
+  const visible = state.items.filter(matches);
+  const groups = $("#groups");
+  groups.replaceChildren();
+  state.refreshers = [];
+  if (view === "all") {
+    const sorted = [...visible].sort((a, b) => (b.size ?? -1) - (a.size ?? -1));
+    if (sorted.length) groups.append(groupSection("all", null, sorted));
+  } else {
+    const byKind = new Map();
+    for (const item of visible) {
+      if (!byKind.has(item.kind)) byKind.set(item.kind, []);
+      byKind.get(item.kind).push(item);
+    }
+    for (const [kind, items] of byKind) groups.append(groupSection(kind, kindInfo(kind), items));
   }
+  const status = $("#view-status");
+  if (!state.items.length) status.textContent = "";
+  else if (visible.length === state.items.length) {
+    status.textContent = view === "all" ? `All ${plural(state.items.length, "leftover")}, largest first.` : `${plural(state.items.length, "leftover")} by kind.`;
+  } else {
+    status.textContent = `Showing ${visible.length.toLocaleString()} of ${plural(state.items.length, "leftover")}, ${amount(visible)}.`;
+  }
+  updateSelection();
+}
+
+function rowPart(id, selector) {
+  return state.rows.get(id)?.querySelector(selector) || null;
+}
+
+function moveRow(tbody, node) {
+  if (Object.hasOwn(Element.prototype, "moveBefore") && node.isConnected) tbody.moveBefore(node, null);
+  else tbody.append(node);
+}
+
+function groupSection(key, k, items) {
+  const id = `group-${key}`;
+  const title = k ? k.label : "All leftovers";
+  const section = el("section", { class: k ? "group" : "group all", "aria-labelledby": `${id}-title`, id },
+    el("h3", { id: `${id}-title`, text: `${title}: ${plural(items.length, "item")}, ${amount(items)}` }),
+    k?.hint ? el("p", { class: "hint", text: k.hint }) : null,
+    k?.restore ? el("p", { class: "hint", text: `To get it back: ${k.restore}` }) : null);
+  // The count is what can still be removed: refreshed with the selection, so it drops as rows are removed.
+  const where = k ? ` in ${k.label}` : (state.filter.trim() ? " that match the filter" : "");
+  const allWord = el("span");
+  const tools = el("div", { class: "group-tools" },
+    el("button", { type: "button", class: "small", onclick: () => selectGroup(items, true) },
+      allWord, el("span", { class: "visually-hidden", text: where })),
+    el("button", { type: "button", class: "small", onclick: () => selectGroup(items, false) },
+      "Select none", el("span", { class: "visually-hidden", text: where })));
+  state.refreshers.push(() => {
+    const left = items.filter((i) => i.selectable && !i.alone && !state.removed.has(i.id)).length;
+    tools.hidden = left === 0;
+    allWord.textContent = `Select all ${left.toLocaleString()}`;
+  });
+  section.append(tools);
   const tbody = el("tbody");
   const table = el("table", {},
-    el("caption", { id: `${id}-caption`, text: `${k.label}, largest first` }),
+    el("caption", { id: `${id}-caption`, text: `${title}, largest first` }),
     el("thead", {}, el("tr", {},
       el("th", { scope: "col" }, el("span", { class: "visually-hidden", text: "Select" })),
       el("th", { scope: "col", text: "Location" }),
@@ -370,23 +444,25 @@ function groupSection(kindId, items) {
       el("th", { scope: "col" }, el("span", { class: "visually-hidden", text: "Action" })))),
     tbody);
   section.append(el("div", { class: "table-wrap", role: "region", tabindex: "0", "aria-labelledby": `${id}-caption` }, table));
-  const addRows = (from) => {
-    const slice = items.slice(from, from + PAGE_SIZE);
-    for (const item of slice) tbody.append(row(item));
+  let shown = 0;
+  const addRows = () => {
+    const slice = items.slice(shown, shown + PAGE_SIZE);
+    for (const item of slice) moveRow(tbody, state.rows.get(item.id));
+    shown += slice.length;
     return slice;
   };
-  addRows(0);
+  addRows();
   if (items.length > PAGE_SIZE) {
-    let shown = PAGE_SIZE;
     const more = el("button", { type: "button", class: "show-more" });
-    const label = () => `Show ${Math.min(PAGE_SIZE, items.length - shown)} more of ${items.length - shown} left in ${k.label}`;
+    const label = () => `Show ${Math.min(PAGE_SIZE, items.length - shown)} more of ${items.length - shown} left in ${title}`;
     more.textContent = label();
     more.addEventListener("click", () => {
-      const added = addRows(shown);
-      shown += added.length;
-      ($(`#select-${added[0].id}`) || $(`#path-${added[0].id}`)).focus();
+      const added = addRows();
+      // The first new row's checkbox, or its location when it has none or it was removed (disabled can't take focus).
+      (rowPart(added[0].id, "input[type=checkbox]:not(:disabled)") || rowPart(added[0].id, "th")).focus();
       if (shown >= items.length) more.remove();
       else more.textContent = label();
+      updateSelection();
     });
     section.append(more);
   }
@@ -405,7 +481,8 @@ function row(item) {
           onchange: (e) => { e.target.checked ? state.selected.add(item.id) : state.selected.delete(item.id); updateSelection(); } }),
         el("span", { class: "visually-hidden", id: `sel-word-${item.id}`, text: "Select" }))
       : null),
-    el("th", { scope: "row", id: pathId, tabindex: "-1" }, el("code", { text: label(item) })),
+    el("th", { scope: "row", id: pathId, tabindex: "-1" }, el("code", { text: label(item) }),
+      el("div", { class: "row-kind", text: kindInfo(item.kind).label })),
     el("td", { class: "num", "data-label": "Size", text: size(item.size) }),
     el("td", { "data-label": "Last changed" }, date ? el("time", { datetime: date.toISOString(), text: date.toLocaleDateString(undefined, { dateStyle: "medium" }) }) : "—"),
     el("td", { id: howId, "data-label": "How it is removed" }, el("span", { class: "how", text: how }),
@@ -422,19 +499,27 @@ function row(item) {
 function selectGroup(items, on) {
   for (const item of items) {
     if (!item.selectable || item.alone || state.removed.has(item.id)) continue;
-    const box = $(`#select-${item.id}`);
+    const box = rowPart(item.id, "input[type=checkbox]");
     if (on) state.selected.add(item.id); else state.selected.delete(item.id);
     if (box) box.checked = on;
   }
   updateSelection();
 }
 
+// Selected rows that aren't on the page now: hidden by the filter, or behind a Show more button.
+function selectedOutOfView() {
+  return [...state.selected].filter((id) => !state.rows.get(id)?.isConnected).length;
+}
+
 function updateSelection() {
+  for (const refresh of state.refreshers) refresh();
   const items = [...state.selected].map((id) => state.byId.get(id));
-  const text = items.length ? `${plural(items.length, "item")} selected, ${size(total(items))}` : "Nothing selected";
+  let text = items.length ? `${plural(items.length, "item")} selected, ${amount(items)}` : "Nothing selected";
+  const away = selectedOutOfView();
+  if (away) text += `. ${away.toLocaleString()} of them ${away === 1 ? "isn't" : "aren't"} shown on the page; the confirmation lists every one`;
   $("#selection-summary").textContent = text;
   const btn = $("#delete-selected");
-  btn.textContent = items.length ? `Remove ${plural(items.length, "selected item")} (${size(total(items))})…` : "Remove selected…";
+  btn.textContent = items.length ? `Remove ${plural(items.length, "selected item")} (${amount(items)})…` : "Remove selected…";
   btn.setAttribute("aria-disabled", items.length ? "false" : "true");
 }
 
@@ -489,7 +574,7 @@ function confirmRemove(items) {
   const files = items.filter((i) => i.how === "trash");
   const tools = items.filter((i) => i.how !== "trash");
   const verb = m === "permanent" ? "Delete" : "Remove";
-  $("#confirm-title").textContent = `${verb} ${plural(items.length, "item")} (${size(total(items))})?`;
+  $("#confirm-title").textContent = `${verb} ${plural(items.length, "item")} (${amount(items)})?`;
   const how = [];
   if (files.length) {
     how.push(m === "permanent"
@@ -497,6 +582,8 @@ function confirmRemove(items) {
       : `${plural(files.length, "file or folder", "files and folders")} will be moved to the ${trashName}.`);
   }
   if (tools.length) how.push(`${plural(tools.length, "item")} will be removed with the tool's own command.`);
+  const away = items.filter((i) => !state.rows.get(i.id)?.isConnected).length;
+  if (away) how.push(`${away.toLocaleString()} of them ${away === 1 ? "isn't" : "aren't"} shown on the page now (hidden by the filter or behind Show more): check the list below.`);
   $("#confirm-how").textContent = how.join(" ");
 
   const list = el("ul", {}, items.map((i) => el("li", {},
@@ -504,13 +591,13 @@ function confirmRemove(items) {
     i.how !== "trash" ? ` – runs ${i.command}` : "",
     i.note ? ` (${i.note})` : "")));
   const host = $("#confirm-list");
-  host.replaceChildren(items.length > 10 ? el("details", {}, el("summary", { text: `Show all ${items.length}` }), list) : list);
+  // Open when some aren't on the page, so they can be checked before confirming.
+  host.replaceChildren(items.length > 10 ? el("details", { open: away > 0 }, el("summary", { text: `Show all ${items.length}` }), list) : list);
 
-  const freed = total(files);
   const space = [];
-  if (files.length && m === "trash") space.push(`${size(freed)} goes to the ${trashName}: the space is freed when you empty it.`);
-  if (files.length && m === "permanent") space.push(`This frees about ${size(freed)}.`);
-  if (tools.length) space.push(`The tools free about ${size(total(tools))}.`);
+  if (files.length && m === "trash") space.push(`${amount(files)} goes to the ${trashName}: the space is freed when you empty it.`);
+  if (files.length && m === "permanent") space.push(`This frees ${amount(files, true)}.`);
+  if (tools.length) space.push(`The tools free ${amount(tools, true)}.`);
   $("#confirm-space").textContent = space.join(" ");
 
   const warnings = new Set(items.map((i) => kindInfo(i.kind)).filter((k) => k.id === "volumes")
@@ -534,6 +621,19 @@ function confirmRemove(items) {
   });
 }
 
+// What removing these did to free space, by how each was removed. Sizes were measured at scan time.
+function freedText(removed) {
+  const by = (how) => removed.filter((i) => i.removedAs === how);
+  const parts = [];
+  const trash = by("trash");
+  const gone = by("permanent");
+  const tools = by("tool");
+  if (gone.length) parts.push(`Deleting freed ${amount(gone, true)}.`);
+  if (trash.length) parts.push(`${amount(trash)} went to the ${state.config.trash}: that space is freed when you empty it.`);
+  if (tools.length) parts.push(`The tools' own commands removed ${amount(tools, true)}; what they freed may differ, as shared layers and files in use stay.`);
+  return parts.join(" ");
+}
+
 async function runRemovals(items, scopeConfirmed = false) {
   state.busy = true;
   state.deleting = true;
@@ -544,7 +644,7 @@ async function runRemovals(items, scopeConfirmed = false) {
   for (const item of items) {
     n++;
     progress.textContent = `Removing ${n} of ${items.length}: ${label(item)}`;
-    const status = $(`#status-${item.id}`);
+    const status = rowPart(item.id, ".row-status");
     status.className = "row-status";
     status.textContent = "Removing…";
     let res;
@@ -563,14 +663,14 @@ async function runRemovals(items, scopeConfirmed = false) {
     }
     if (res.status === "done") {
       results.done.push(item);
-      state.sessionRemoved.push(item);
+      state.sessionRemoved.push({ ...item, removedAs: item.how === "trash" ? m : "tool" });
       state.removed.add(item.id);
       state.selected.delete(item.id);
-      $(`#row-${item.id}`).classList.add("removed");
-      const box = $(`#select-${item.id}`);
+      state.rows.get(item.id).classList.add("removed");
+      const box = rowPart(item.id, "input[type=checkbox]");
       if (box) { box.checked = false; box.disabled = true; }
-      const btn = $(`#del-${item.id}`);
-      if (btn) { btn.setAttribute("aria-disabled", "true"); $(`#del-word-${item.id}`).textContent = "Removed"; }
+      const btn = rowPart(item.id, `#del-${item.id}`);
+      if (btn) { btn.setAttribute("aria-disabled", "true"); rowPart(item.id, `#del-word-${item.id}`).textContent = "Removed"; }
     } else {
       results.failed.push(item);
     }
@@ -579,9 +679,8 @@ async function runRemovals(items, scopeConfirmed = false) {
   state.deleting = false;
   progress.textContent = "";
   updateSelection();
-  const trashed = results.done.filter((i) => i.how === "trash" && m === "trash");
-  let text = results.done.length ? `Removed ${plural(results.done.length, "item")}, ${size(total(results.done))}.` : "Nothing removed.";
-  if (trashed.length) text += ` Empty the ${state.config.trash} to free ${size(total(trashed))}.`;
+  const done = results.done.map((i) => ({ ...i, removedAs: i.how === "trash" ? m : "tool" }));
+  let text = done.length ? `Removed ${plural(done.length, "item")}. ${freedText(done)}` : "Nothing removed.";
   if (results.failed.length) text += ` ${plural(results.failed.length, "item")} not removed: the reason is in its row.`;
   if (results.unlogged.length) text += ` ${plural(results.unlogged.length, "removal")} couldn't be written to the log: see the row.`;
   announce(text);
@@ -603,7 +702,7 @@ async function finish() {
   $("#finished").hidden = false;
   const removed = state.sessionRemoved;
   let summary = removed.length
-    ? `This session removed ${plural(removed.length, "item")}, ${size(total(removed))}.`
+    ? `This session removed ${plural(removed.length, "item")}. ${freedText(removed)}`
     : "Nothing was removed.";
   const unlogged = state.sessionUnlogged;
   if (unlogged.length) {
@@ -673,6 +772,11 @@ async function init() {
     confirmRemove([...state.selected].map((id) => state.byId.get(id)));
   });
   $("#finish").addEventListener("click", finish);
+  for (const radio of $$('input[name="view"]')) radio.addEventListener("change", render);
+  $("#filter").addEventListener("input", (e) => {
+    state.filter = e.target.value;
+    render();
+  });
   const dialog = $("#confirm");
   dialog.addEventListener("close", () => {
     const choice = dialog.returnValue;

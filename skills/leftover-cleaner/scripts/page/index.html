@@ -109,7 +109,10 @@
     <section id="results" aria-labelledby="results-heading" hidden>
       <h2 id="results-heading" tabindex="-1">3. What was found</h2>
       <p id="results-summary"></p>
+      <p class="hint" id="size-meaning">Sizes are the space on disk now, with hard links counted once. Removing an
+        item frees about that much; less when its files share space with copies elsewhere, such as clones on APFS.</p>
       <ul id="notes" class="notes"></ul>
+      <div id="unread"></div>
       <p><button type="button" id="scan-again">Change choices and scan again</button></p>
 
       <fieldset id="mode-fieldset">
@@ -128,6 +131,24 @@
         <p class="hint">Caches, containers and models are always removed with their tool's own command, whichever you
           choose here.</p>
       </fieldset>
+
+      <div class="view-tools">
+        <fieldset>
+          <legend>Show the leftovers</legend>
+          <div class="inline-choices">
+            <span class="choice"><input type="radio" id="view-kind" name="view" value="kind" checked><label for="view-kind">By kind</label></span>
+            <span class="choice"><input type="radio" id="view-all" name="view" value="all"><label for="view-all">All together, largest first</label></span>
+          </div>
+        </fieldset>
+        <div class="field">
+          <label for="filter">Show only locations containing</label>
+          <p class="hint" id="filter-hint">Part of a path, such as a project's name. What you selected stays selected
+            while it is hidden.</p>
+          <input type="search" id="filter" spellcheck="false" autocapitalize="off" autocomplete="off"
+            aria-describedby="filter-hint">
+        </div>
+        <p id="view-status" role="status"></p>
+      </div>
 
       <div id="groups"></div>
     </section>

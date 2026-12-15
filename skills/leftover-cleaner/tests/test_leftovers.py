@@ -222,6 +222,21 @@ class ScanTest(Fixture):
             },
         )
 
+    def test_folders_it_cant_read_are_counted(self) -> None:
+        locked = self.root / "locked"
+        (locked / "inner").mkdir(parents=True)
+        os.chmod(locked, 0)
+        try:
+            if os.access(locked, os.R_OK):
+                self.skipTest("this user can read any folder")
+            prog = scanner.Progress()
+            scanner.scan(scanner.Options(roots=[self.root], kinds=PROJECT_KINDS), prog)
+        finally:
+            os.chmod(locked, 0o755)
+        self.assertEqual(prog.unread_count, 1)
+        self.assertTrue(prog.unread[0].startswith(str(locked)), prog.unread)
+        self.assertEqual(prog.snapshot()["unread_count"], 1)
+
     def test_kinds_off_by_default(self) -> None:
         found = self.rel(self.scan(kinds={"dotnet-bin", "pods", "terraform"}))
         self.assertEqual(

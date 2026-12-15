@@ -60,6 +60,9 @@ class Options:
     skip_ids: set[tuple[int, int]] = field(default_factory=set)
 
 
+UNREAD_KEPT = 200
+
+
 class Progress:
     def __init__(self) -> None:
         self.lock = threading.Lock()
@@ -69,7 +72,16 @@ class Progress:
         self.current = ""
         self.phase = "starting"
         self.notes: list[str] = []
+        # Folders the walk couldn't list: what is in them wasn't looked at. The first few are kept by name.
+        self.unread_count = 0
+        self.unread: list[str] = []
         self.cancel = threading.Event()
+
+    def couldnt_read(self, folder: str, why: str) -> None:
+        with self.lock:
+            self.unread_count += 1
+            if len(self.unread) < UNREAD_KEPT:
+                self.unread.append(f"{folder} ({why})")
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -80,6 +92,8 @@ class Progress:
                 "current": self.current,
                 "phase": self.phase,
                 "notes": list(self.notes),
+                "unread_count": self.unread_count,
+                "unread": list(self.unread),
             }
 
 
@@ -307,7 +321,8 @@ def _walk(opts: Options, prog: Progress, sizer: _Sizer, add) -> None:
             prog.current = str(folder)
         try:
             entries = list(os.scandir(folder))
-        except OSError:
+        except OSError as e:
+            prog.couldnt_read(str(folder), e.strerror or type(e).__name__)
             return
         has_ignore = any(e.name == ".gitignore" for e in entries)
         if self_ignore and has_ignore and not guard.same(folder, root) and self_ignoring(folder):

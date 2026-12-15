@@ -262,6 +262,8 @@ def cmd_scan(args) -> int:
                     "seconds": round(seconds, 2),
                     "folders": prog.folders,
                     "notes": prog.notes,
+                    "unread_count": prog.unread_count,
+                    "unread": prog.unread,
                     "items": scanner.as_json(items),
                 },
                 indent=1,
@@ -272,6 +274,12 @@ def cmd_scan(args) -> int:
         print(f"{human(i.size):>9}  {i.kind:<14} {i.label}" + (f"  [{i.note}]" if i.note else ""))
     for n in prog.notes:
         print(f"note: {n}")
+    if prog.unread_count:
+        print(f"note: couldn't read {prog.unread_count} folder(s), so what is in them wasn't looked at:")
+        for u in prog.unread:
+            print(f"  {u}")
+        if prog.unread_count > len(prog.unread):
+            print(f"  and {prog.unread_count - len(prog.unread)} more")
     total = sum(i.size or 0 for i in items)
     print(f"\n{len(items)} found, {human(total)}, {prog.folders} folders looked at in {seconds:.1f} s.")
     return 0

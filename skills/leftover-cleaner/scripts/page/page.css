@@ -177,6 +177,23 @@ td.select input { inline-size: 1.25rem; block-size: 1.25rem; margin: 0; }
 .status-failed::before, .status-refused::before, .status-changed::before { content: "⚠ "; }
 tr.removed th { text-decoration: line-through; }
 .show-more { margin-block-start: 0.5rem; }
+.row-kind { color: var(--muted); font-size: 0.9rem; }
+.group:not(.all) .row-kind { display: none; } /* the section's heading names the kind */
+
+.view-tools { margin-block: 1.5rem 0; }
+.view-tools .field { max-inline-size: 30rem; }
+input[type="search"] {
+  font: inherit;
+  padding: 0.4rem 0.5rem;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.unread { margin-block: 0.75rem; }
+.unread summary { cursor: pointer; font-weight: 600; }
+.unread ul { padding-inline-start: 1.25rem; }
+.unread code { overflow-wrap: anywhere; }
 
 .action-bar {
   position: sticky;
