@@ -57,6 +57,12 @@ PROJECT_KINDS = {
     "pio",
     "doc-library",
     "self-ignoring",
+    "dart",
+    "dotnet-obj",
+    "playwright",
+    "elixir",
+    "haskell",
+    "zig",
 }
 
 
@@ -194,6 +200,18 @@ class ScanTest(Fixture):
                 "line\nbreak/node_modules": "node_modules",
                 "web app/.next": "js-build",
                 "py/.venv": "venv",
+                "py/.venv-dev": "venv",
+                "flutter app/.dart_tool": "dart",
+                "dotnet/obj": "dotnet-obj",
+                "e2e/test-results": "playwright",
+                "e2e/playwright-report": "playwright",
+                "elixir/_build": "elixir",
+                "elixir/deps": "elixir",
+                "stack/.stack-work": "haskell",
+                "cabal/dist-newstyle": "haskell",
+                "zig/.zig-cache": "zig",
+                "zig/zig-out": "zig",
+                "clion/cmake-build-relwithdebinfo": "cmake-build",
                 "py/pkg/__pycache__": "pycache",
                 "rüst crate/target": "rust-target",
                 "watch/build": "cmake-build",
@@ -203,6 +221,95 @@ class ScanTest(Fixture):
                 "project/coverage": "pattern",
             },
         )
+
+    def test_kinds_off_by_default(self) -> None:
+        found = self.rel(self.scan(kinds={"dotnet-bin", "pods", "terraform"}))
+        self.assertEqual(
+            found,
+            {
+                "dotnet/bin": "dotnet-bin",
+                "ios/Pods": "pods",
+                "infra/.terraform/providers": "terraform",
+                "infra/.terraform/modules": "terraform",
+                # not infra-state/.terraform/modules: state was set to be kept in it
+            },
+        )
+        self.assertFalse([k for k in ("dotnet-bin", "pods", "terraform") if kinds.BY_ID[k].default])
+
+    def test_a_project_made_into_a_venv_in_place_is_not_offered(self) -> None:
+        import subprocess
+
+        def venv_in(name: str, own: str, text: str) -> Path:
+            project = self.root / name
+            (project / own).parent.mkdir(parents=True)
+            (project / own).write_text(text.replace("VENV", str(project)))
+            subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(project)], check=True)
+            self.assertTrue((project / "pyvenv.cfg").is_file())
+            return project
+
+        venv_in("tools", "README.md", "")  # nothing of yours in bin or lib, but no venv in its name
+        venv_in("deploy-venv", "bin/deploy", "#!/bin/sh\necho deploy\n")
+        venv_in("header-venv", "include/project.h", "int x;\n")
+        venv_in("comment-venv", "bin/run", "#!/bin/sh\n# not VENV/bin/python, but it says so\nmake\n")
+        (self.root / "tools" / "README.md").unlink()
+        found = self.rel(self.scan())
+        for name in ("tools", "deploy-venv", "header-venv", "comment-venv"):
+            self.assertNotIn(name, found)
+        (self.root / "deploy-venv" / "bin" / "deploy").unlink()  # with only the venv's own files, it is one
+        self.assertEqual(self.rel(self.scan()).get("deploy-venv"), "venv")
+
+    def test_venv_scripts_in_the_forms_pip_writes(self) -> None:
+        venv = self.root / "py" / "my venv"  # a space: pip writes a /bin/sh line, then an exec line
+        (venv / "bin").mkdir(parents=True)
+        made = venv / "bin" / "tool"
+        made.write_text(f"#!/bin/sh\n'''exec' \"{venv}/bin/python3\" \"$0\" \"$@\"\n' '''\nimport tool\n")
+        self.assertTrue(kinds._made_by_the_venv(made, venv))
+        made.write_text(f"#!{venv}/bin/python\n")
+        self.assertTrue(kinds._made_by_the_venv(made, venv))
+        made.write_text(f"#!/usr/bin/env python3\n# {venv}/bin/python\n")  # only a mention
+        self.assertFalse(kinds._made_by_the_venv(made, venv))
+        made.write_text(f"#!{self.root}/other/bin/python\n")  # another venv's Python
+        self.assertFalse(kinds._made_by_the_venv(made, venv))
+
+    def test_recheck_a_venv_found_by_what_it_holds(self) -> None:
+        opts = scanner.Options(roots=[self.root], kinds=PROJECT_KINDS)
+        item = next(i for i in scanner.scan(opts) if i.path.endswith(".venv-dev"))
+        self.assertEqual(remove.recheck(item, opts, []), "")
+        (Path(item.path) / "notes.txt").write_text("mine")  # now it holds something of yours
+        self.assertIn("no longer looks like", remove.recheck(item, opts, []))
+
+    def test_a_venv_with_a_changed_data_file_or_a_bad_record(self) -> None:
+        opts = scanner.Options(roots=[self.root], kinds=PROJECT_KINDS)
+        item = next(i for i in scanner.scan(opts) if i.path.endswith(".venv-dev"))
+        venv = Path(item.path)
+        page = venv / "share" / "man" / "man1" / "ruff.1"
+        record = venv / "lib" / "python3.13" / "site-packages" / "ruff-0.1.dist-info" / "RECORD"
+        original = page.read_bytes()
+        page.write_bytes(original.replace(b"ruff", b"mine"))  # same size, other bytes
+        self.assertIn("no longer looks like", remove.recheck(item, opts, []))
+        self.assertNotIn("py/.venv-dev", self.rel(self.scan()))
+        page.write_bytes(original)
+        self.assertEqual(remove.recheck(item, opts, []), "")
+        good = record.read_bytes()
+        record.write_bytes(good.replace(b",11\n", ",1\u00b2\n".encode()))  # a size int() can't read
+        self.assertIn("no longer looks like", remove.recheck(item, opts, []))
+        record.write_bytes(good)
+        record.write_bytes(record.read_bytes() + b"\xff\xfe not utf-8\n")  # a RECORD that can't be read
+        self.assertIn("no longer looks like", remove.recheck(item, opts, []))
+        self.assertNotIn("py/.venv-dev", self.rel(self.scan()))
+        for mode in ("trash", "permanent"):
+            self.assertEqual(remove.remove(item, mode, opts, [])[0], "refused")
+        self.assertTrue(page.is_file())
+
+    def test_a_file_of_yours_in_a_venvs_share_folder(self) -> None:
+        opts = scanner.Options(roots=[self.root], kinds=PROJECT_KINDS)
+        item = next(i for i in scanner.scan(opts) if i.path.endswith(".venv-dev"))  # its share/ is all recorded
+        (Path(item.path) / "share" / "customer-data.csv").write_text("a,b\n")  # after the scan
+        self.assertIn("no longer looks like", remove.recheck(item, opts, []))
+        for mode in ("trash", "permanent"):
+            self.assertEqual(remove.remove(item, mode, opts, [])[0], "refused")
+        self.assertNotIn("py/.venv-dev", self.rel(self.scan()))
+        self.assertTrue((Path(item.path) / "share" / "customer-data.csv").is_file())
 
     def test_sizes_count_nested_once_and_hard_links_once(self) -> None:
         items = {i.kind + ":" + Path(i.path).parent.name: i for i in self.scan()}
@@ -516,7 +623,7 @@ class RemoveTest(Fixture):
         session.start(opts)
         assert session.thread is not None
         session.thread.join()
-        [item] = session.items.values()
+        [item] = [i for i in session.items.values() if i.path.endswith(".venv")]
         result = session.delete(item.id, "permanent")
         self.assertEqual(result["status"], "done", result)
         self.assertFalse(Path(item.path).exists())

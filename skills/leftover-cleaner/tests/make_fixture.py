@@ -6,6 +6,8 @@ python3 -I make_fixture.py <empty or new folder>
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import os
 import sys
 from pathlib import Path
@@ -46,6 +48,63 @@ def build(root: Path) -> Path:
     blob(py / ".venv" / "lib" / "site-packages" / "pkg" / "m.py", 1_500_000)
     blob(py / "venv" / "not-a-venv.txt", 10_000)  # no pyvenv.cfg: not a leftover
     blob(py / "pkg" / "__pycache__" / "m.cpython-313.pyc", 20_000)
+
+    venv = py / ".venv-dev"  # any name: known by what it holds
+    (venv / "pyvenv.cfg").parent.mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    blob(venv / "bin" / "python3.13", 10_000)
+    (venv / "bin" / "python").symlink_to("python3.13")
+    (venv / "bin" / "activate").write_text("# made by venv\n")
+    (venv / "bin" / "ruff").write_text(f"#!{venv}/bin/python\nimport ruff\n")  # what pip writes
+    blob(venv / "lib" / "python3.13" / "site-packages" / "m.py", 20_000)
+    (venv / "share" / "man" / "man1").mkdir(parents=True)
+    page = b".TH ruff 1\n"
+    (venv / "share" / "man" / "man1" / "ruff.1").write_bytes(page)  # a package's data file
+    info = venv / "lib" / "python3.13" / "site-packages" / "ruff-0.1.dist-info"
+    info.mkdir()
+    digest = base64.urlsafe_b64encode(hashlib.sha256(page).digest()).rstrip(b"=").decode()
+    (info / "RECORD").write_text(
+        f"../../../share/man/man1/ruff.1,sha256={digest},{len(page)}\nruff-0.1.dist-info/RECORD,,\n"
+    )
+    in_place = root / "in-place"  # python3 -m venv . in a project: the project's own files too
+    (in_place / "pyvenv.cfg").parent.mkdir(parents=True)
+    (in_place / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    blob(in_place / "bin" / "python", 10_000)
+    (in_place / "app.py").write_text("print('mine')\n")
+    deploy = root / "deploy"  # a project with its own bin/, made into a venv in place: never offered
+    (deploy / "pyvenv.cfg").parent.mkdir(parents=True)
+    (deploy / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    blob(deploy / "bin" / "python3.13", 10_000)
+    (deploy / "bin" / "deploy").write_text("#!/bin/sh\nrsync -a . server:\n")
+    (deploy / "lib" / "python3.13" / "site-packages").mkdir(parents=True)
+    (py / "cfg-folder" / "pyvenv.cfg").mkdir(parents=True)  # a folder named pyvenv.cfg: not a venv
+    (py / "cfg-folder" / "bin").mkdir()
+
+    def project(folder: str, marker: str, *leftovers: str) -> None:
+        (root / folder).mkdir(parents=True, exist_ok=True)
+        (root / folder / marker).write_text("x")
+        for left in leftovers:
+            blob(root / folder / left / "x.bin", 30_000)
+
+    project("flutter app", "pubspec.yaml", ".dart_tool")
+    project("dotnet", "App.csproj", "obj", "bin/Debug")
+    project("e2e", "playwright.config.ts", "test-results", "playwright-report")
+    project("infra", "main.tf", ".terraform/providers", ".terraform/modules", ".terraform/local-state")
+    (root / "infra" / ".terraform" / "local-state" / "terraform.tfstate").write_text("{}")  # state: stays
+    (root / "infra" / ".terraform" / "terraform.tfstate").write_text("{}")  # backend settings: stay
+    project("infra-state", "main.tf", ".terraform/modules")
+    (root / "infra-state" / ".terraform" / "modules" / "custom.tfstate").write_text("{}")  # state put here
+    project("elixir", "mix.exs", "_build", "deps")
+    project("stack", "stack.yaml", ".stack-work")
+    project("cabal", "pkg.cabal", "dist-newstyle")
+    project("zig", "build.zig", ".zig-cache", "zig-out/bin")
+    project("clion", "CMakeLists.txt", "cmake-build-relwithdebinfo")
+    (root / "clion" / "cmake-build-relwithdebinfo" / "CMakeCache.txt").write_text("x")
+    project("ios", "Podfile", "Pods")
+    # Same names with no project file next to them: not leftovers.
+    project("plain", "README.md", "obj", "bin/Debug", "deps", "test-results", "_build", "Pods", "zig-out", "modules")
+    project("plain-tf", "main.tf", "modules", "providers")  # next to .tf, but not inside .terraform
+    project("clion-ish", "README.md", "cmake-build-notes")
 
     fw = root / "watch"
     blob(fw / "build" / "CMakeCache.txt", 1_000)

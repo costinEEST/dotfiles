@@ -22,7 +22,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import guard
-from kinds import BY_ID, KINDS, Kind, match, self_ignoring
+from kinds import BY_ID, KINDS, Kind, is_venv, match, self_ignoring
 
 WORKERS = min(32, (os.cpu_count() or 4) + 4)
 
@@ -265,6 +265,7 @@ def _walk(opts: Options, prog: Progress, sizer: _Sizer, add) -> None:
                 prog.notes.append(f"Couldn't read {root}: {e.strerror}")
     home_scan = any(guard.same(r, guard.HOME) for r in opts.roots)
     self_ignore = "self-ignoring" in opts.kinds
+    venv_on = "venv" in opts.kinds
     # Linux mount points below a root, as the walk spells them (a root may be reached through a
     # link). A bind mount keeps the disk number, so the st_dev check below can't see it.
     mounts: set[str] = set()
@@ -311,6 +312,15 @@ def _walk(opts: Options, prog: Progress, sizer: _Sizer, add) -> None:
         has_ignore = any(e.name == ".gitignore" for e in entries)
         if self_ignore and has_ignore and not guard.same(folder, root) and self_ignoring(folder):
             found(folder, root, "self-ignoring", True)
+            return
+        # A virtual environment under any name: known by what it holds, seen in this listing.
+        if (
+            venv_on
+            and not guard.same(folder, root)
+            and any(e.name == "pyvenv.cfg" and e.is_file(follow_symlinks=False) for e in entries)
+            and is_venv(folder, {e.name for e in entries})
+        ):
+            found(folder, root, "venv", True)
             return
         for e in entries:
             if prog.cancel.is_set():

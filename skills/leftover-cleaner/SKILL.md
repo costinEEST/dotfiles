@@ -1,6 +1,6 @@
 ---
 name: leftover-cleaner
-description: Find and remove development leftovers to free disk space, from an accessible page in the browser. Use when the user wants to free disk space or clean up node_modules, Python virtual environments, __pycache__, build folders (Rust target, Gradle, CMake or Zephyr west build), package caches (npm, pnpm, Yarn, uv, pip, Go, Cargo, Homebrew), Xcode DerivedData, Docker, Podman or nerdctl images, containers and volumes, Ollama models, or per-project tool folders such as .document-reader. Also to ask how much space these take. Works on macOS, Linux and Windows.
+description: Find and remove development leftovers to free disk space, from an accessible page in the browser. Use when the user wants to free disk space or clean up node_modules, Python virtual environments, __pycache__, build and tool folders (Rust target, Gradle, CMake or Zephyr west build, .NET obj, Flutter .dart_tool, Terraform providers, Elixir, Haskell, Zig, Playwright test output), package caches (npm, pnpm, Yarn, uv, pip, Go, Cargo, Homebrew), Xcode DerivedData, Docker, Podman or nerdctl images, containers and volumes, Ollama models, or per-project tool folders such as .document-reader. Also to ask how much space these take. Works on macOS, Linux and Windows.
 ---
 
 # Removing development leftovers
