@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import shlex
 import sys
 import threading
 import time
@@ -241,6 +242,14 @@ class Session:
         return result
 
 
+def start_command() -> str:
+    """The command that starts the cleaner again, for the page to show after Finish."""
+    script = Path(__file__).resolve().parent / "leftovers.py"
+    if kinds.WIN:
+        return f'py -3 -I "{script}" serve'
+    return f"python3 -I {shlex.quote(str(script))} serve"
+
+
 def config() -> dict:
     return {
         "kinds": kinds.describe(),
@@ -249,6 +258,7 @@ def config() -> dict:
         "platform": sys.platform,
         "trash": "Recycle Bin" if kinds.WIN else "Trash",
         "suggested": suggested_folders(),
+        "start_command": start_command(),
     }
 
 

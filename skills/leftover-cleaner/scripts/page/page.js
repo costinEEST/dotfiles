@@ -14,6 +14,10 @@ const state = {
   sessionRemoved: [], // every item removed since the page opened, across scans
   sessionUnlogged: [], // removed, but the log couldn't record it
   busy: false,
+  deleting: false,
+  scanned: false, // results are on the page, so browser Back and Forward can return to them
+  abandoned: false, // the scan was left with browser Back: keep its results without jumping to them
+  finished: false,
   pending: [], // the items the open dialog is about
   pendingScope: false, // the open dialog is system prune's own confirmation
 };
@@ -209,6 +213,46 @@ function showErrors(errors) {
   summary.focus();
 }
 
+function showChoose() {
+  for (const id of ["#scan", "#results", "#action-bar", "#skip-link", "#finished"]) $(id).hidden = true;
+  $("#choose").hidden = false;
+  setTitle("Choose what to look for");
+  $("#choose-heading").setAttribute("tabindex", "-1");
+  $("#choose-heading").focus();
+}
+
+function showResultsStage() {
+  for (const id of ["#scan", "#choose", "#finished"]) $(id).hidden = true;
+  $("#results").hidden = false;
+  $("#action-bar").hidden = state.items.length === 0;
+  $("#skip-link").hidden = false;
+  setTitle(`${plural(state.items.length, "leftover")} found`);
+  $("#results-heading").focus();
+}
+
+// Browser Back and Forward move between the stages: choose, scan, results.
+function onHistory(event) {
+  if (state.finished) {
+    history.pushState({ stage: "finished" }, ""); // the server has stopped: there is nothing to go back to
+    return;
+  }
+  if (state.deleting) {
+    history.pushState({ stage: "results" }, "");
+    announce("Wait until removing has finished.");
+    return;
+  }
+  const stage = event.state?.stage;
+  if ((stage === "results" || stage === "scan") && state.scanned && !state.busy) { // a scan left with Back has finished
+    showResultsStage();
+    return;
+  }
+  if (state.busy) { // left a running scan: stop it
+    state.abandoned = true;
+    api("scan/stop", {});
+  }
+  showChoose();
+}
+
 async function startScan(event) {
   event.preventDefault();
   if (state.busy) return;
@@ -223,6 +267,8 @@ async function startScan(event) {
   }
   clearErrors();
   state.busy = true;
+  state.abandoned = false;
+  history.pushState({ stage: "scan" }, "");
   $("#choose").hidden = true;
   $("#results").hidden = true;
   $("#action-bar").hidden = true;
@@ -247,12 +293,19 @@ async function poll() {
     return;
   }
   state.busy = false;
-  showResults(data);
+  if (state.abandoned) { // Back was pressed during the scan: keep the results for Forward, stay on the choices
+    state.abandoned = false;
+    fillResults(data);
+    return;
+  }
+  history.replaceState({ stage: "results" }, "");
+  fillResults(data);
+  showResultsStage();
 }
 
 // ---------- 3. review ----------
 
-function showResults(data) {
+function fillResults(data) {
   state.items = data.items || [];
   state.byId = new Map(state.items.map((i) => [i.id, i]));
   state.selected.clear();
@@ -278,13 +331,8 @@ function showResults(data) {
   }
   for (const [kind, items] of byKind) groups.append(groupSection(kind, items));
 
-  $("#scan").hidden = true;
-  $("#results").hidden = false;
-  $("#action-bar").hidden = state.items.length === 0;
-  $("#skip-link").hidden = false;
+  state.scanned = true;
   updateSelection();
-  setTitle(`${plural(state.items.length, "leftover")} found`);
-  heading.focus();
 }
 
 function groupSection(kindId, items) {
@@ -350,12 +398,12 @@ function row(item) {
         el("span", { class: "visually-hidden", id: `sel-word-${item.id}`, text: "Select" }))
       : null),
     el("th", { scope: "row", id: pathId, tabindex: "-1" }, el("code", { text: label(item) })),
-    el("td", { class: "num", text: size(item.size) }),
-    el("td", {}, date ? el("time", { datetime: date.toISOString(), text: date.toLocaleDateString(undefined, { dateStyle: "medium" }) }) : "—"),
-    el("td", { id: howId }, el("span", { class: "how", text: how }),
+    el("td", { class: "num", "data-label": "Size", text: size(item.size) }),
+    el("td", { "data-label": "Last changed" }, date ? el("time", { datetime: date.toISOString(), text: date.toLocaleDateString(undefined, { dateStyle: "medium" }) }) : "—"),
+    el("td", { id: howId, "data-label": "How it is removed" }, el("span", { class: "how", text: how }),
       item.note ? el("div", { class: "note", text: item.note }) : null,
       el("div", { class: "row-status", id: `status-${item.id}` })),
-    el("td", {}, item.selectable
+    el("td", { class: "action" }, item.selectable
       ? el("button", { type: "button", class: "small", id: `del-${item.id}`, "aria-labelledby": `del-word-${item.id} ${pathId}`,
         onclick: (e) => { if (e.currentTarget.getAttribute("aria-disabled") !== "true") confirmRemove([item]); } },
         el("span", { id: `del-word-${item.id}`, text: "Remove" }))
@@ -480,6 +528,7 @@ function confirmRemove(items) {
 
 async function runRemovals(items, scopeConfirmed = false) {
   state.busy = true;
+  state.deleting = true;
   const m = mode();
   const progress = $("#delete-progress");
   const results = { done: [], failed: [], unlogged: [] };
@@ -519,6 +568,7 @@ async function runRemovals(items, scopeConfirmed = false) {
     }
   }
   state.busy = false;
+  state.deleting = false;
   progress.textContent = "";
   updateSelection();
   const trashed = results.done.filter((i) => i.how === "trash" && m === "trash");
@@ -535,6 +585,8 @@ async function runRemovals(items, scopeConfirmed = false) {
 async function finish() {
   if (state.busy) return;
   await api("finish", {});
+  state.finished = true;
+  history.pushState({ stage: "finished" }, "");
   $("#choose").hidden = true;
   $("#scan").hidden = true;
   $("#results").hidden = true;
@@ -591,13 +643,19 @@ async function init() {
     $("#scan-status").textContent = "Stopping…";
   });
   $("#scan-again").addEventListener("click", () => {
-    $("#results").hidden = true;
-    $("#action-bar").hidden = true;
-    $("#skip-link").hidden = true;
-    $("#choose").hidden = false;
-    setTitle("Choose what to look for");
-    $("#choose-heading").setAttribute("tabindex", "-1");
-    $("#choose-heading").focus();
+    history.pushState({ stage: "choose" }, "");
+    showChoose();
+  });
+  history.replaceState({ stage: "choose" }, "");
+  window.addEventListener("popstate", onHistory);
+  $("#start-command").textContent = data.start_command;
+  $("#copy-command").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(data.start_command);
+      announce("Copied the command.");
+    } catch {
+      announce("Couldn't copy: select the command and copy it yourself.");
+    }
   });
   $("#delete-selected").addEventListener("click", (e) => {
     if (e.currentTarget.getAttribute("aria-disabled") === "true") {
