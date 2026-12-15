@@ -23,11 +23,14 @@ PDF is downloaded again next time. If uv can't write its own cache, prefix the u
 1. **Add the PDF (uv):** first `pdfread.py list`: a PDF already there needs no `add`, go to step 2. Else
    `pdfread.py add '<URL or path>' [--slug NAME]`, quoted. An http(s) URL is downloaded into the library; a local
    file, given as a path or a `file://` link as the user pasted it, stays where it is. The slug and title come from
-   the PDF's own title when it has one; leave out `--slug` unless the user names one. Prints the slug and the page count. A warning that most pages have no text means a scanned
-   PDF: search finds nothing, look at the pages with `render`.
+   the PDF's own title when it has one; leave out `--slug` unless the user names one. Prints the slug and the page
+   count. Scanned pages without a text layer are read with Tesseract OCR, a few seconds a page, in parallel (it says
+   how many). Without Tesseract it warns and names the install command: tell the user, then `index --force`. When the
+   text a scan carries is wrong, `add ... --ocr all` reads every page with OCR; `--lang eng+ron` for other languages.
 2. **Find the pages:** `pdfread.py search '<regex>' [--doc SLUG] [-C 2]`, case-insensitive. A hit reads
    `manual p.93 (PDF 114)  3.2 Linker scripts`: printed page 93, page 114 of the file, in that section. Search names
-   and terms from the question; try synonyms before concluding something isn't there. `toc --doc SLUG` lists chapters
+   and terms from the question; try synonyms before concluding something isn't there. A word split at a line end
+   ("com-" / "munication") is found too. `toc --doc SLUG` lists chapters
    with pages. Front matter and the index are skipped unless `--all`.
 3. **Read the pages:** `pdfread.py show SLUG <PDF page> [--to <PDF page>]`, at most 10 pages per call. Code keeps its
    indentation. When layout matters (tables, figures, diagrams, a code box): `pdfread.py render SLUG <PDF page>`

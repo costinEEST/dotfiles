@@ -23,8 +23,8 @@ Kiro line again with `--force` to replace it.
 `pdf-reader` keeps its PDFs and their text in `.pdf-reader/` at the project root (or `$PDF_READER_HOME`): the one
 place an agent's sandbox can always write, such as Codex's. The folder ignores itself in Git (its `.gitignore` holds
 `*`), and stays: PDFs are kept for later questions until you ask to remove one. Each project indexes its own copy of a PDF. If the project is in a
-synced folder (iCloud Desktop, Dropbox), the text is synced with it. It needs `uv` (or `python3 -m pip install pypdf`) to add a PDF, and poppler's `pdftoppm` to render pages
-(macOS: `brew install poppler`).
+synced folder (iCloud Desktop, Dropbox), the text is synced with it. It needs `uv` (or `python3 -m pip install pypdf`) to add a PDF, poppler's `pdftoppm` to render pages
+(macOS: `brew install poppler`), and Tesseract (`brew install tesseract`) to read scanned pages without a text layer.
 
 ## Writing a skill: Jev to design, Osmani to audit
 

@@ -25,6 +25,11 @@ folder; the library stays.
 `add`, `index` and `images` need pypdf: `uv run` reads the header above and fetches it
 into uv's cache (nothing installed). Without uv: `python3 -m pip install pypdf`.
 
+Scanned pages without a text layer are read with Tesseract OCR (`--ocr auto`, the
+default): `brew install tesseract`, or apt install tesseract-ocr. `--ocr all` reads
+every page with OCR, for a text layer that is wrong; `--lang eng+ron` for other
+languages (tesseract --list-langs).
+
 Page numbers: "p.93 (PDF 114)" = printed page 93, page 114 of the PDF file. Commands
 take the PDF number.
 
@@ -37,12 +42,14 @@ folder per PDF: source.pdf (when downloaded), p0001.txt..., toc.md, meta.json, i
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -169,11 +176,12 @@ def guess_labels(texts: list[str], labels: list[str]) -> list[str]:
     running header ("3      Chapter title" / "Chapter 1      2") and use the most common
     PDF-minus-printed offset. Pages before it are "front"."""
     if any(label != str(i) for i, label in enumerate(labels, 1)):
-        return labels
+        return [label or "front" for label in labels]  # an empty label is an unnumbered page
     offsets: dict[int, int] = {}
     for i, text in enumerate(texts, 1):
         first = text.split("\n", 1)[0]
-        m = re.match(r"\s*(\d+)\s{2,}\S", first) or re.search(r"\S\s{2,}(\d+)\s*$", first)
+        # Layout text puts 2+ spaces between number and header, OCR one; the vote below guards.
+        m = re.match(r"\s*(\d+)\s+\S", first) or re.search(r"\S\s+(\d+)\s*$", first)
         if m and 0 < int(m.group(1)) < i:
             off = i - int(m.group(1))
             offsets[off] = offsets.get(off, 0) + 1
@@ -201,10 +209,85 @@ def merge_chapter_numbers(toc: list[dict]) -> list[dict]:
     return merged
 
 
-def index_pdf(pdf: Path, folder: Path, slug: str, title: str, source: str, force: bool) -> None:
+OCR_INSTALL = {
+    "tesseract": "brew install tesseract (macOS), apt install tesseract-ocr (Debian), "
+    "winget install UB-Mannheim.TesseractOCR",
+    "pdftoppm": "brew install poppler (macOS), apt install poppler-utils (Debian)",
+}
+
+
+def clean(text: str) -> str:
+    text = INDEX_MARK.sub("", text)
+    text = "\n".join(line.rstrip() for line in text.splitlines())
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def ocr_page(pdf: Path, n: int, lang: str) -> str:
+    """Render PDF page n at 300 dpi and read it with Tesseract."""
+    with tempfile.TemporaryDirectory() as tmp:
+        image = Path(tmp) / "page"
+        subprocess.run(
+            ["pdftoppm", "-f", str(n), "-l", str(n), "-r", "300", "-gray", "-png", "-singlefile", str(pdf), str(image)],
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            ["tesseract", f"{image}.png", str(image), "-l", lang, "--psm", "3", "txt", "tsv"],
+            check=True,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "OMP_THREAD_LIMIT": "1"},  # one thread each; pages run in parallel
+        )
+        text = Path(f"{image}.txt").read_text()
+        confidence = [float(row[10]) for row in tsv_words(Path(f"{image}.tsv"))]
+    # A blank page, or print showing through the paper, gives few words or made-up ones:
+    # Tesseract's own confidence is around 25 there and above 90 on a printed page.
+    if len(confidence) < 3 or sum(confidence) / len(confidence) < 60:
+        return ""
+    return clean(text)
+
+
+def tsv_words(tsv: Path) -> list[list[str]]:
+    """The word rows of Tesseract's TSV output (level 5, with text and a confidence)."""
+    rows = [line.split("\t") for line in tsv.read_text().splitlines()[1:]]
+    return [row for row in rows if len(row) == 12 and row[0] == "5" and row[11].strip() and float(row[10]) >= 0]
+
+
+def ocr_pages(pdf: Path, pages: list[int], lang: str) -> dict[int, str]:
+    """OCR the given PDF pages (1-based) in parallel, printing progress."""
+    missing = [tool for tool in ("tesseract", "pdftoppm") if not shutil.which(tool)]
+    if missing:
+        print(
+            f"warning: {len(pages)} page(s) have no text; OCR needs "
+            + "; ".join(f"{tool}: {OCR_INSTALL[tool]}" for tool in missing)
+            + ". Then `index --force`.",
+            file=sys.stderr,
+        )
+        return {}
+    print(f"OCR of {len(pages)} page(s) with Tesseract ({lang})...", file=sys.stderr)
+    found: dict[int, str] = {}
+    workers = max(1, (os.cpu_count() or 2) - 1)
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+        jobs = {pool.submit(ocr_page, pdf, n, lang): n for n in pages}
+        for done, job in enumerate(concurrent.futures.as_completed(jobs), 1):
+            n = jobs[job]
+            try:
+                found[n] = job.result()
+            except subprocess.CalledProcessError as e:
+                print(f"  PDF page {n}: OCR failed: {(e.stderr or '').strip()[-200:]}", file=sys.stderr)
+            if done % 25 == 0 or done == len(pages):
+                print(f"  {done}/{len(pages)}", file=sys.stderr)
+    return found
+
+
+def index_pdf(
+    pdf: Path, folder: Path, slug: str, title: str, source: str, force: bool, ocr: str = "auto", lang: str = "eng"
+) -> None:
     pypdf = need_pypdf("index")
     meta_path = folder / "meta.json"
-    stamp = {"file": str(pdf), "size": pdf.stat().st_size, "mtime": int(pdf.stat().st_mtime)}
+    stamp = {"file": str(pdf), "size": pdf.stat().st_size, "mtime": int(pdf.stat().st_mtime), "ocr_mode": ocr}
+    if ocr != "off":
+        stamp["ocr_lang"] = lang
     if not force and meta_path.exists():
         meta = json.loads(meta_path.read_text())
         if all(meta.get(k) == v for k, v in stamp.items()):
@@ -217,16 +300,25 @@ def index_pdf(pdf: Path, folder: Path, slug: str, title: str, source: str, force
             text = page.extract_text(extraction_mode="layout")  # keeps code indentation
         except Exception:  # a broken page shouldn't stop the document
             text = page.extract_text() or ""
-        text = INDEX_MARK.sub("", text)
-        text = "\n".join(line.rstrip() for line in text.splitlines())
-        texts.append(re.sub(r"\n{3,}", "\n\n", text).strip())
+        texts.append(clean(text))
+    if ocr == "all":
+        wanted = list(range(1, len(texts) + 1))
+    elif ocr == "auto":
+        wanted = [i for i, text in enumerate(texts, 1) if not text]
+    else:
+        wanted = []
+    read = ocr_pages(pdf, wanted, lang) if wanted else {}
+    for n, text in read.items():
+        if text or ocr == "all":
+            texts[n - 1] = text
+    ocr_done = sorted(n for n, text in read.items() if text)
     labels = guess_labels(texts, list(reader.page_labels))
     for old in folder.glob("p*.txt"):
         old.unlink()
     for i, text in enumerate(texts, 1):
         (folder / f"p{i:04d}.txt").write_text(f"[p.{labels[i - 1]} (PDF {i})]\n{text}\n")
     toc = merge_chapter_numbers(outline(reader, reader.outline, labels))
-    meta = {**stamp, "slug": slug, "title": title, "source": source, "pages": len(texts), "toc": toc}
+    meta = {**stamp, "slug": slug, "title": title, "source": source, "pages": len(texts), "ocr": ocr_done, "toc": toc}
     meta_path.write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     lines = [f"# {title}", "", f"{len(texts)} PDF pages. Printed page (PDF page): title.", ""]
     lines += [f"{'  ' * t['depth']}- p.{t['label']} (PDF {t['pdf']}): {t['title']}" for t in toc]
@@ -234,13 +326,15 @@ def index_pdf(pdf: Path, folder: Path, slug: str, title: str, source: str, force
         lines.append("(this PDF has no bookmarks)")
     (folder / "toc.md").write_text("\n".join(lines) + "\n")
     empty = sum(1 for t in texts if not t)
-    print(f"{slug}: {len(texts)} pages, {len(toc)} contents entries -> {folder}")
+    by_ocr = f", {len(ocr_done)} read with OCR" if ocr_done else ""
+    print(f"{slug}: {len(texts)} pages{by_ocr}, {len(toc)} contents entries -> {folder}")
     if empty > len(texts) // 2:
-        print(
-            f"warning: {empty} of {len(texts)} pages have no text: probably scanned images. "
-            "Use `render` to look at them; search finds nothing there.",
-            file=sys.stderr,
+        hint = (
+            "check them with `render`"
+            if read
+            else "`render` shows them; `index --force --ocr auto` reads them with OCR"
         )
+        print(f"warning: {empty} of {len(texts)} pages still have no text: {hint}.", file=sys.stderr)
 
 
 def make_library() -> None:
@@ -254,7 +348,7 @@ def make_library() -> None:
         die(f"cannot write the library {LIBRARY} ({e.strerror}). Set PDF_READER_HOME to a folder you can write.")
 
 
-def add(source: str, slug: str | None, title: str | None) -> None:
+def add(source: str, slug: str | None, title: str | None, ocr: str, lang: str) -> None:
     is_url = re.match(r"https?://", source) is not None
     if is_url:
         name = Path(urllib.parse.unquote(urllib.parse.urlparse(source).path)).stem
@@ -262,6 +356,9 @@ def add(source: str, slug: str | None, title: str | None) -> None:
         pdf = local_path(source)
         if not pdf.is_file():
             die(f"no such file: {pdf}")
+        with pdf.open("rb") as f:
+            if b"%PDF" not in f.read(1024):
+                die(f"not a PDF: {pdf}")
         source = str(pdf)  # the same file by path or by link is the same PDF
         name = title or pdf_title(pdf) or pdf.stem
     slug = slugify(slug or name)
@@ -278,20 +375,30 @@ def add(source: str, slug: str | None, title: str | None) -> None:
             if not pdf.exists():
                 download(source, pdf)
             name = title or pdf_title(pdf) or name
-        index_pdf(pdf, folder, slug, title or name, source, force=False)
+        index_pdf(pdf, folder, slug, title or name, source, False, ocr, lang)
     except BaseException:
         if new:  # a failed first add leaves nothing behind
             shutil.rmtree(folder, ignore_errors=True)
         raise
 
 
-def reindex(only: str | None, force: bool) -> None:
+def reindex(only: str | None, force: bool, ocr: str | None, lang: str | None) -> None:
     for doc in documents(only):
         pdf = Path(doc.meta["file"])
         if not pdf.exists():
             print(f"{doc.slug}: the PDF is gone ({pdf}); `remove` it or `add` it again", file=sys.stderr)
             continue
-        index_pdf(pdf, doc.folder, doc.slug, doc.meta["title"], doc.meta["source"], force)
+        mode = ocr or doc.meta.get("ocr_mode", "auto")
+        index_pdf(
+            pdf,
+            doc.folder,
+            doc.slug,
+            doc.meta["title"],
+            doc.meta["source"],
+            force,
+            mode,
+            lang or doc.meta.get("ocr_lang", "eng"),
+        )
 
 
 # ---------------------------------------------------------------- list, search, toc, show (stdlib only)
@@ -338,6 +445,29 @@ def list_docs() -> None:
         print(f"{doc.slug:24} {doc.meta['pages']:5} pages  {size / 2**20:7.1f} MB  {doc.meta['source']}")
 
 
+END_HYPHEN = re.compile(r"[^\W\d_]-$")
+STARTS_LOWER = re.compile(r"^\s*[a-z]")
+
+
+def hyphen_joined(body: list[str]) -> list[str | None]:
+    """For a line ending in a word split at the margin ("begin-" / "ning"), the line with the
+    next one joined on ("beginning ..."), so a search finds the whole word. None otherwise."""
+    joined: list[str | None] = []
+    for i, line in enumerate(body):
+        line = line.rstrip()
+        nxt = body[i + 1] if i + 1 < len(body) else ""
+        joined.append(line[:-1] + nxt.strip() if END_HYPHEN.search(line) and STARTS_LOWER.match(nxt) else None)
+    return joined
+
+
+def across(rx: re.Pattern, line: str, joined: str | None) -> bool:
+    """A match in the joined line that starts before the split, so it takes in the split word."""
+    if not joined:
+        return False
+    cut = len(line.rstrip()) - 1
+    return any(m.start() < cut for m in rx.finditer(joined))
+
+
 def search(pattern: str, only: str | None, context: int, limit: int, everything: bool) -> None:
     try:
         rx = re.compile(pattern, re.I)
@@ -350,7 +480,8 @@ def search(pattern: str, only: str | None, context: int, limit: int, everything:
         for n in pages:
             lines = (doc.folder / f"p{n:04d}.txt").read_text().splitlines()
             header, body = lines[0], lines[1:]
-            matched = [i for i, line in enumerate(body) if rx.search(line)]
+            joined = hyphen_joined(body)
+            matched = [i for i, line in enumerate(body) if rx.search(line) or across(rx, line, joined[i])]
             if not matched:
                 continue
             hits += 1
@@ -360,7 +491,8 @@ def search(pattern: str, only: str | None, context: int, limit: int, everything:
             print(f"\n{doc.slug} {header[1:-1]}  {doc.chapter(n)}")
             shown: set[int] = set()
             for i in matched:
-                for j in range(max(0, i - context), min(len(body), i + context + 1)):
+                after = 0 if rx.search(body[i]) else 1  # matched across the split: show where it ends
+                for j in range(max(0, i - context), min(len(body), i + max(context, after) + 1)):
                     if j not in shown:
                         shown.add(j)
                         print(f"  {'>' if j == i else ' '} {body[j].strip()[:160]}")
@@ -446,9 +578,14 @@ def main() -> None:
     a.add_argument("source", help="an http(s) URL, a local .pdf file or a file:// link to one")
     a.add_argument("--slug", help="short name for the commands (default: from the file name)")
     a.add_argument("--title", help="title shown in the contents")
+    ocr_help = "OCR with Tesseract: auto = pages without text (default), all = every page, off"
+    a.add_argument("--ocr", choices=("auto", "all", "off"), default="auto", help=ocr_help)
+    a.add_argument("--lang", default="eng", help="Tesseract languages, e.g. eng+ron (default eng)")
     i = sub.add_parser("index", help="index again after the PDF changed (needs pypdf)")
     i.add_argument("--doc", help="only this PDF (slug)")
     i.add_argument("--force", action="store_true", help="even if the PDF didn't change")
+    i.add_argument("--ocr", choices=("auto", "all", "off"), help=ocr_help + "; default: as when added")
+    i.add_argument("--lang", help="Tesseract languages (default: as when added)")
     sub.add_parser("list", help="the PDFs in the library")
     s = sub.add_parser("search", help="regex search, case-insensitive, with page numbers")
     s.add_argument("pattern")
@@ -473,9 +610,9 @@ def main() -> None:
     args = p.parse_args()
 
     if args.cmd == "add":
-        add(args.source, args.slug, args.title)
+        add(args.source, args.slug, args.title, args.ocr, args.lang)
     elif args.cmd == "index":
-        reindex(args.doc, args.force)
+        reindex(args.doc, args.force, args.ocr, args.lang)
     elif args.cmd == "list":
         list_docs()
     elif args.cmd == "search":
