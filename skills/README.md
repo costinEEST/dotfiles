@@ -3,6 +3,7 @@
 | Skill | What it does |
 |---|---|
 | [`document-reader`](document-reader/SKILL.md) | Reads long documents a part at a time: PDF (scans too, with OCR), EPUB, MOBI/AZW3, Word (.docx, .doc), PowerPoint (.pptx) and LaTeX. Downloads or takes a file, indexes one text file per page, slide or part, searches, shows text with the numbers to cite, renders a page or slide as an image, saves the pictures, keeps it for later questions. Script: [`document-reader/scripts/docread.py`](document-reader/scripts/docread.py), one reader per format in [`readers/`](document-reader/scripts/readers/). Was `pdf-reader`. |
+| [`leftover-cleaner`](leftover-cleaner/SKILL.md) | Finds development leftovers (node_modules, virtual environments, build folders, package caches, Xcode data, Docker/Podman/nerdctl images, containers and volumes, Ollama models, `.document-reader/` and other per-project tool folders) and removes the ones you choose on an accessible local page: to the Trash by default, with the tools' own commands for containers, models and indexed caches. Scanner: Python's `os.scandir` in threads, no install. Script: [`leftover-cleaner/scripts/leftovers.py`](leftover-cleaner/scripts/leftovers.py). Tested on macOS and on Linux (in a container); not yet on Windows. |
 
 - [Install a skill for every agent](#install-a-skill-for-every-agent)
 - [Writing a skill: Jev to design, Osmani to audit](#writing-a-skill-jev-to-design-osmani-to-audit)

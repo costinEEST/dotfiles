@@ -1,0 +1,366 @@
+"""Tests on a throwaway tree only. Run from the skill folder:
+
+    python3 -I -m unittest discover -s tests -v
+
+The Trash test runs on Linux (the freedesktop Trash, in a temporary home folder). On macOS and Windows it moves a
+small test folder to your real Trash, so it runs only when LEFTOVER_TEST_TRASH=1.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import stat
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "scripts"))
+sys.path.insert(0, str(HERE))
+
+import guard  # noqa: E402
+import kinds  # noqa: E402
+import make_fixture  # noqa: E402
+import remove  # noqa: E402
+import scanner  # noqa: E402
+import server  # noqa: E402
+
+_STATE = tempfile.TemporaryDirectory()
+
+
+def setUpModule() -> None:
+    # Keep test removals out of the user's own log, which `report` reads.
+    os.environ["LEFTOVER_CLEANER_STATE"] = _STATE.name
+
+
+def tearDownModule() -> None:
+    os.environ.pop("LEFTOVER_CLEANER_STATE", None)
+    _STATE.cleanup()
+
+
+PROJECT_KINDS = {
+    "node_modules",
+    "js-build",
+    "venv",
+    "pycache",
+    "rust-target",
+    "gradle",
+    "cmake-build",
+    "pio",
+    "doc-library",
+    "self-ignoring",
+}
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = guard.norm(make_fixture.build(Path(self.tmp.name) / "fx"))
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def scan(self, **kw) -> list[scanner.Item]:
+        opts = scanner.Options(roots=[self.root], kinds=kw.pop("kinds", PROJECT_KINDS), **kw)
+        return scanner.scan(opts)
+
+    def rel(self, items) -> dict[str, str]:
+        return {str(Path(i.path).relative_to(self.root)): i.kind for i in items}
+
+
+class ScanTest(Fixture):
+    def test_finds_leftovers_and_nothing_else(self) -> None:
+        found = self.rel(self.scan(patterns=["coverage"]))
+        self.assertEqual(
+            found,
+            {
+                "web app/node_modules": "node_modules",
+                "line\nbreak/node_modules": "node_modules",
+                "web app/.next": "js-build",
+                "py/.venv": "venv",
+                "py/pkg/__pycache__": "pycache",
+                "rüst crate/target": "rust-target",
+                "watch/build": "cmake-build",
+                "paper/.document-reader": "doc-library",
+                "paper/.pdf-reader": "doc-library",
+                "tool-lib/.mytool": "self-ignoring",
+                "project/coverage": "pattern",
+            },
+        )
+
+    def test_sizes_count_nested_once_and_hard_links_once(self) -> None:
+        items = {i.kind + ":" + Path(i.path).parent.name: i for i in self.scan()}
+        nm = items["node_modules:web app"]
+        self.assertGreaterEqual(nm.size or 0, 2_500_000)  # outer and nested node_modules together
+        self.assertLess(nm.size or 0, 2_700_000)  # the link to the home folder isn't followed
+        target = items["rust-target:rüst crate"]
+        self.assertLess(target.size or 0, 3_200_000)  # one 3 MB file with two names
+
+    def test_minimum_size_and_age(self) -> None:
+        big = self.rel(self.scan(min_size=1_000_000))
+        self.assertEqual(set(big), {"web app/node_modules", "py/.venv", "rüst crate/target", "watch/build"})
+        self.assertEqual(self.scan(min_age_days=30), [])  # everything was just made
+
+    def test_patterns_never_match_git_folders(self) -> None:
+        found = self.rel(self.scan(kinds=set(), patterns=[".git", "*"]))
+        self.assertFalse([p for p in found if ".git" in Path(p).parts or ".app" in p])
+
+    def test_skip_folders(self) -> None:
+        found = self.rel(self.scan(skip=[self.root / "py"]))
+        self.assertFalse([p for p in found if p.startswith("py/")])
+
+
+class GuardTest(Fixture):
+    def check(self, path: Path, **kw) -> str:
+        args: dict[str, Any] = {
+            "roots": [self.root],
+            "allowed_places": [],
+            "kind_id": "node_modules",
+            "realpath": str(guard.norm(path)),
+            "is_dir": True,
+            "ident": guard.identity(os.lstat(path)) if os.path.lexists(path) else [],
+        }
+        args.update(kw)
+        return guard.check_path(path, **args)
+
+    def test_allows_a_leftover_inside_the_root(self) -> None:
+        self.assertEqual(self.check(self.root / "web app" / "node_modules"), "")
+
+    def test_refuses_home_system_root_and_outside(self) -> None:
+        self.assertIn("home folder", self.check(Path.home(), realpath=str(guard.norm(Path.home()))))
+        self.assertTrue(self.check(Path("/usr"), realpath="/usr"))
+        self.assertIn("folder you chose", self.check(self.root))
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        self.assertIn("outside", self.check(outside))
+        self.assertTrue(self.check(self.root / "project" / ".git"))
+
+    def test_refuses_a_folder_swapped_for_a_link(self) -> None:
+        target = self.root / "paper" / ".pdf-reader"
+        real = str(guard.norm(target))
+        remove.permanent(target)
+        target.symlink_to(Path.home())
+        self.assertIn("symbolic link", self.check(target, realpath=real))
+
+    def test_refuses_when_a_folder_above_became_a_link(self) -> None:
+        folder = self.root / "web app" / "node_modules"
+        real = str(guard.norm(folder))
+        moved = self.root / "moved"
+        (self.root / "web app").rename(moved)
+        (self.root / "web app").symlink_to(moved)
+        self.assertIn("real location", self.check(folder, realpath=real))
+
+    def test_refuses_a_folder_replaced_by_another_folder(self) -> None:
+        items = {Path(i.path).parent.name: i for i in self.scan() if i.kind == "node_modules"}
+        item = items["web app"]
+        opts = scanner.Options(roots=[self.root], kinds=PROJECT_KINDS)
+        folder = Path(item.path)
+        folder.rename(folder.parent / "node_modules.old")
+        (folder / "new-work").mkdir(parents=True)  # a different, real folder at the same path
+        self.assertIn("isn't the one the scan found", remove.recheck(item, opts, []))
+        for mode in ("trash", "permanent"):
+            status, _ = remove.remove(item, mode, opts, [])
+            self.assertEqual(status, "refused")
+        self.assertTrue((folder / "new-work").is_dir())
+
+    def test_roots(self) -> None:
+        self.assertEqual(guard.check_root(str(self.root))[0], self.root)
+        self.assertIsNone(guard.check_root("/")[0])
+        self.assertIsNone(guard.check_root(str(self.root / "nope"))[0])
+        self.assertEqual(guard.check_root("~")[0], guard.norm(Path.home()))
+        self.assertIsNone(guard.check_root(str(Path.home().parent))[0])
+
+    def test_recheck_needs_the_marker(self) -> None:
+        items = {Path(i.path).parent.name: i for i in self.scan() if i.kind == "rust-target"}
+        item = items["rüst crate"]
+        opts = scanner.Options(roots=[self.root], kinds=PROJECT_KINDS)
+        self.assertEqual(remove.recheck(item, opts, []), "")
+        (self.root / "rüst crate" / "Cargo.toml").unlink()
+        self.assertIn("no longer looks like", remove.recheck(item, opts, []))
+
+
+class RemoveTest(Fixture):
+    def test_permanent_removes_read_only_files(self) -> None:
+        folder = self.root / "ro"
+        (folder / "sub").mkdir(parents=True)
+        f = folder / "sub" / "f"
+        f.write_text("x")
+        os.chmod(f, stat.S_IRUSR)
+        os.chmod(folder / "sub", stat.S_IRUSR | stat.S_IXUSR)
+        self.assertEqual(remove.permanent(folder), "")
+        self.assertFalse(folder.exists())
+
+    def test_remove_through_the_session(self) -> None:
+        session = server.Session()
+        opts, errors = session.parse({"where": "folders", "folders": str(self.root), "kinds": ["venv"]})
+        self.assertEqual(errors, {})
+        assert opts is not None
+        session.start(opts)
+        assert session.thread is not None
+        session.thread.join()
+        [item] = session.items.values()
+        result = session.delete(item.id, "permanent")
+        self.assertEqual(result["status"], "done", result)
+        self.assertFalse(Path(item.path).exists())
+        self.assertEqual(session.delete(item.id, "permanent")["status"], "refused")
+        self.assertEqual(session.delete("not-an-id", "trash")["status"], "refused")
+        log = Path(os.environ["LEFTOVER_CLEANER_STATE"]) / "log.jsonl"
+        self.assertIn(item.path.replace("\\", "\\\\"), log.read_text(encoding="utf-8"))
+
+    def session_with(self, item: scanner.Item) -> server.Session:
+        session = server.Session()
+        session.opts = scanner.Options(roots=[self.root], kinds=set())
+        session.items = {item.id: item}
+        return session
+
+    def test_prune_runs_only_with_its_own_confirmation(self) -> None:
+        marker = Path(self.tmp.name) / "ran"
+        item = scanner.Item(
+            id="p",
+            kind="prune",
+            label="engine system prune",
+            size=0,
+            how="tool",
+            command=[sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"],
+            alone=True,
+        )
+        session = self.session_with(item)
+        self.assertEqual(session.delete("p", "trash")["status"], "refused")
+        self.assertFalse(marker.exists())
+        self.assertEqual(session.delete("p", "trash", scope_confirmed=True)["status"], "done")
+        self.assertTrue(marker.exists())
+
+    def test_two_requests_run_prune_once(self) -> None:
+        runs = Path(self.tmp.name) / "runs"
+        script = f"import time; open({str(runs)!r}, 'a').write('run\\n'); time.sleep(1)"
+        item = scanner.Item(
+            id="p",
+            kind="prune",
+            label="engine system prune",
+            size=0,
+            how="tool",
+            command=[sys.executable, "-c", script],
+            alone=True,
+        )
+        session = self.session_with(item)
+        start = threading.Barrier(2)
+        results: list[str] = []
+
+        def request() -> None:
+            start.wait()
+            results.append(session.delete("p", "trash", scope_confirmed=True)["status"])
+
+        threads = [threading.Thread(target=request) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(sorted(results), ["done", "refused"])
+        self.assertEqual(runs.read_text().splitlines(), ["run"])
+        self.assertEqual(session.delete("p", "trash", scope_confirmed=True)["status"], "refused")
+
+    def test_a_log_failure_keeps_the_removal_visible(self) -> None:
+        items = {Path(i.path).parent.name: i for i in self.scan() if i.kind == "node_modules"}
+        item = items["web app"]
+        blocker = Path(self.tmp.name) / "not-a-folder"
+        blocker.write_text("x")
+        os.environ["LEFTOVER_CLEANER_STATE"] = str(blocker / "state")  # can't be made: a file is in the way
+        try:
+            result = self.session_with(item).delete(item.id, "permanent")
+        finally:
+            os.environ["LEFTOVER_CLEANER_STATE"] = _STATE.name
+        self.assertEqual(result["status"], "done", result)
+        self.assertIn("log", result.get("log_error", ""))
+        self.assertFalse(Path(item.path).exists())
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux") or os.environ.get("LEFTOVER_TEST_TRASH") == "1",
+        "moves a test folder to your real Trash: set LEFTOVER_TEST_TRASH=1",
+    )
+    def test_trash(self) -> None:
+        folder = self.root / "web app" / "node_modules"
+        if sys.platform.startswith("linux"):
+            os.environ["XDG_DATA_HOME"] = str(Path(self.tmp.name) / "data")
+            os.environ["PATH"] = ""  # no gio: use the freedesktop Trash written in Python
+        self.assertEqual(remove.trash(folder), "")
+        self.assertFalse(folder.exists())
+        if sys.platform.startswith("linux"):
+            trash = Path(self.tmp.name) / "data" / "Trash"
+            self.assertTrue((trash / "files" / "node_modules" / "left-pad").is_dir())
+            self.assertIn("Path=", (trash / "info" / "node_modules.trashinfo").read_text())
+
+    def test_parse_size(self) -> None:
+        self.assertEqual(scanner.parse_size("1.5GB"), 1_500_000_000)
+        self.assertEqual(scanner.parse_size("639 MB"), 639_000_000)
+        self.assertEqual(scanner.parse_size("0B (virtual 7.8MB)"), 0)
+        self.assertEqual(scanner.parse_size(125546420), 125546420)
+        self.assertIsNone(scanner.parse_size("N/A"))
+
+
+class ServerTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.app = server.App(0)
+        self.thread = threading.Thread(target=self.app.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.app.shutdown()
+        self.app.server_close()
+
+    def request(self, method: str, path: str, headers: dict | None = None, body: dict | None = None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.app.port, timeout=5)
+        data = json.dumps(body).encode() if body is not None else None
+        conn.request(method, path, body=data, headers=headers or {})
+        r = conn.getresponse()
+        try:
+            return r.status, r.read()
+        finally:
+            conn.close()
+
+    def page_headers(self) -> dict:
+        host = f"127.0.0.1:{self.app.port}"
+        return {"Origin": f"http://{host}", "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json"}
+
+    def test_needs_the_token(self) -> None:
+        self.assertEqual(self.request("GET", "/")[0], 404)
+        self.assertEqual(self.request("GET", "/wrong/api/config")[0], 404)
+        self.assertEqual(self.request("GET", f"/{self.app.token}/api/config")[0], 200)
+
+    def test_refuses_other_hosts_and_origins(self) -> None:
+        path = f"/{self.app.token}/api/delete"
+        self.assertEqual(self.request("GET", f"/{self.app.token}/", {"Host": "evil.example"})[0], 403)
+        self.assertEqual(self.request("POST", path, {"Content-Type": "application/json"}, {})[0], 403)
+        bad = dict(self.page_headers(), Origin="http://evil.example")
+        self.assertEqual(self.request("POST", path, bad, {})[0], 403)
+        cross = dict(self.page_headers(), **{"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(self.request("POST", path, cross, {})[0], 403)
+        status, body = self.request("POST", path, self.page_headers(), {"id": "nope"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["status"], "refused")
+
+    def test_validates_scan_choices(self) -> None:
+        status, body = self.request(
+            "POST",
+            f"/{self.app.token}/api/scan",
+            self.page_headers(),
+            {"where": "folders", "folders": "/\n", "kinds": [], "patterns": "a/b"},
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(set(json.loads(body)["errors"]), {"folders", "patterns"})
+
+
+class KindsTest(unittest.TestCase):
+    def test_every_kind_is_described(self) -> None:
+        for k in kinds.KINDS:
+            self.assertIn(k.group, kinds.GROUPS)
+            self.assertTrue(k.label and k.hint and k.restore, k.id)
+            self.assertTrue(k.names or k.places or k.source or k.id == "self-ignoring", k.id)
+
+
+if __name__ == "__main__":
+    unittest.main()

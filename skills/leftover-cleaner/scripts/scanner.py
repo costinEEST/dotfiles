@@ -1,0 +1,480 @@
+"""Find leftovers: a parallel os.scandir walk that stops at each match, then measures the matched folders.
+
+Never follows symbolic links and stays on the disk each root is on. Sizes are allocated bytes (what deleting frees),
+with hard-linked files counted once.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fnmatch
+import json
+import os
+import queue
+import shutil
+import stat
+import subprocess
+import threading
+import time
+import uuid
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import guard
+from kinds import BY_ID, KINDS, Kind, match, self_ignoring
+
+WORKERS = min(32, (os.cpu_count() or 4) + 4)
+
+
+@dataclass
+class Item:
+    id: str
+    kind: str
+    label: str  # a path, or a tool's name for the thing
+    size: int | None  # bytes; None when the tool doesn't say
+    files: int = 0
+    newest: float = 0.0  # newest change inside, seconds since 1970
+    path: str = ""  # for files and folders
+    realpath: str = ""
+    is_dir: bool = True
+    ident: list[int] = field(default_factory=list)  # guard.identity() at scan time
+    root: str = ""
+    how: str = "trash"  # trash | command | tool
+    command: list[str] = field(default_factory=list)
+    selectable: bool = True
+    note: str = ""
+    alone: bool = False  # removed only on its own, with its own confirmation (system prune)
+
+
+@dataclass
+class Options:
+    roots: list[Path]
+    kinds: set[str]
+    patterns: list[str] = field(default_factory=list)  # extra folder or file names, glob allowed
+    skip: list[Path] = field(default_factory=list)
+    min_size: int = 0
+    min_age_days: int = 0
+
+
+class Progress:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.folders = 0
+        self.found = 0
+        self.bytes = 0
+        self.current = ""
+        self.phase = "starting"
+        self.notes: list[str] = []
+        self.cancel = threading.Event()
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            return {
+                "folders": self.folders,
+                "found": self.found,
+                "bytes": self.bytes,
+                "current": self.current,
+                "phase": self.phase,
+                "notes": list(self.notes),
+            }
+
+
+def _new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+class _Sizer:
+    """Allocated size of a folder, hard links counted once across the whole scan."""
+
+    def __init__(self) -> None:
+        self.seen: set[tuple[int, int]] = set()
+        self.lock = threading.Lock()
+
+    def file_bytes(self, st: os.stat_result) -> int:
+        if st.st_nlink > 1:
+            key = (st.st_dev, st.st_ino)
+            with self.lock:
+                if key in self.seen:
+                    return 0
+                self.seen.add(key)
+        blocks = getattr(st, "st_blocks", None)
+        return blocks * 512 if blocks is not None else st.st_size
+
+    def measure(self, top: str, cancel: threading.Event) -> tuple[int, int, float]:
+        """(bytes, files, newest mtime) of a folder, not following links."""
+        total = files = 0
+        newest = 0.0
+        stack = [top]
+        with contextlib.suppress(OSError):
+            newest = os.lstat(top).st_mtime
+        while stack and not cancel.is_set():
+            d = stack.pop()
+            try:
+                with os.scandir(d) as it:
+                    for e in it:
+                        try:
+                            st = e.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        newest = max(newest, st.st_mtime)
+                        if stat.S_ISDIR(st.st_mode):
+                            stack.append(e.path)
+                        else:
+                            files += 1
+                            total += self.file_bytes(st)
+            except OSError:
+                continue
+        return total, files, newest
+
+
+def _keep(item: Item, opts: Options, now: float) -> bool:
+    if item.size is not None and item.size < opts.min_size:
+        return False
+    return not (opts.min_age_days and item.newest and item.newest > now - opts.min_age_days * 86400)
+
+
+def _walk(opts: Options, prog: Progress, sizer: _Sizer, add) -> None:
+    """Walk the roots in parallel; each match is measured and passed to add()."""
+    q: queue.Queue = queue.Queue()
+    for root in opts.roots:
+        try:
+            q.put((root, root, os.lstat(root).st_dev))
+        except OSError as e:
+            with prog.lock:
+                prog.notes.append(f"Couldn't read {root}: {e.strerror}")
+    home_scan = any(guard.same(r, guard.HOME) for r in opts.roots)
+    skips = [guard.norm(s) for s in opts.skip]
+    self_ignore = "self-ignoring" in opts.kinds
+
+    def found(path: Path, root: Path, kind_id: str, is_dir: bool) -> None:
+        st = os.lstat(path)  # before measuring: the identity checked again before removal
+        if is_dir:
+            size, files, newest = sizer.measure(str(path), prog.cancel)
+        else:
+            size, files, newest = sizer.file_bytes(st), 1, st.st_mtime
+        add(
+            Item(
+                id=_new_id(),
+                kind=kind_id,
+                label=str(path),
+                size=size,
+                files=files,
+                newest=newest,
+                path=str(path),
+                realpath=str(guard.norm(path)),
+                is_dir=is_dir,
+                ident=guard.identity(st),
+                root=str(root),
+            )
+        )
+
+    def visit(folder: Path, root: Path, dev: int) -> None:
+        with prog.lock:
+            prog.folders += 1
+            prog.current = str(folder)
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            return
+        has_ignore = any(e.name == ".gitignore" for e in entries)
+        if self_ignore and has_ignore and not guard.same(folder, root) and self_ignoring(folder):
+            found(folder, root, "self-ignoring", True)
+            return
+        for e in entries:
+            if prog.cancel.is_set():
+                return
+            try:
+                is_dir = e.is_dir(follow_symlinks=False)
+                if not is_dir and not opts.patterns:
+                    continue
+                path = Path(e.path)
+                skipped = is_dir and guard.skip_dir(path, e.name, home_scan)
+                if skipped and e.name in guard.SKIP_NAMES:
+                    continue  # never .git and the like, not even by a pattern
+                if opts.patterns and not skipped and any(fnmatch.fnmatchcase(e.name, p) for p in opts.patterns):
+                    if not e.is_symlink():
+                        found(path, root, "pattern", is_dir)
+                    continue
+                if not is_dir:
+                    continue
+                kind = match(path, opts.kinds)
+                if kind:
+                    found(path, root, kind.id, True)
+                    continue
+                if skipped or any(guard.same(path, s) for s in skips):
+                    continue
+                if e.stat(follow_symlinks=False).st_dev != dev:
+                    continue  # another disk mounted here
+                q.put((path, root, dev))
+            except OSError:
+                continue
+
+    def worker() -> None:
+        while True:
+            job = q.get()
+            try:
+                if job is None:
+                    return
+                if not prog.cancel.is_set():
+                    visit(*job)
+            finally:
+                q.task_done()
+
+    threads = [threading.Thread(target=worker, daemon=True) for _ in range(WORKERS)]
+    for t in threads:
+        t.start()
+    q.join()
+    for _ in threads:
+        q.put(None)
+    for t in threads:
+        t.join()
+
+
+def _places(kind: Kind, sizer: _Sizer, prog: Progress, add) -> None:
+    assert kind.places is not None
+    command = kind.command() if kind.command else None
+    for place in kind.places():
+        targets = sorted(p for p in place.iterdir() if p.is_dir() and not p.is_symlink()) if kind.children else [place]
+        for t in targets:
+            st = os.lstat(t)
+            size, files, newest = sizer.measure(str(t), prog.cancel)
+            item = Item(
+                id=_new_id(),
+                kind=kind.id,
+                label=str(t),
+                size=size,
+                files=files,
+                newest=newest,
+                path=str(t),
+                realpath=str(guard.norm(t)),
+                ident=guard.identity(st),
+                root=str(place),
+            )
+            if command and not kind.children:
+                item.how, item.command = "command", command
+            add(item)
+
+
+# --- Containers and models -------------------------------------------------------------------------------------
+
+PRUNE_SCOPE = "Runs system prune, which removes whatever is unused at the moment it runs, not only what the scan saw: every stopped container (also one that stopped after the scan), unused networks, dangling images, build cache (Docker) and unused pods (Podman). Volumes, tagged images and running containers are kept."
+
+_UNITS = {
+    "B": 1,
+    "KB": 1000,
+    "MB": 1000**2,
+    "GB": 1000**3,
+    "TB": 1000**4,
+    "KIB": 1024,
+    "MIB": 1024**2,
+    "GIB": 1024**3,
+    "TIB": 1024**4,
+}
+
+
+def parse_size(text) -> int | None:
+    """'1.2GB', '639 MB', '0B (virtual 7.8MB)' or a number of bytes."""
+    if isinstance(text, (int, float)):
+        return int(text)
+    if not isinstance(text, str) or not text.strip():
+        return None
+    s = text.strip().split("(")[0].strip().upper().replace(" ", "")
+    num = s.rstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    unit = s[len(num) :] or "B"
+    try:
+        return int(float(num) * _UNITS.get(unit, 1))
+    except ValueError:
+        return None
+
+
+def _run_json(cmd: list[str]) -> list[dict]:
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=True).stdout.strip()
+    if not out:
+        return []
+    if out.startswith("["):
+        return json.loads(out)
+    return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+
+def _name(row: dict) -> str:
+    for key in ("Names", "Name", "Repository"):
+        v = row.get(key)
+        if isinstance(v, list) and v:
+            return ", ".join(v)
+        if isinstance(v, str) and v and v != "<none>":
+            if key == "Repository" and row.get("Tag") and row["Tag"] != "<none>":
+                return f"{v}:{row['Tag']}"
+            return v
+    return "<none>"
+
+
+def _containers(engine: str, kinds: set[str], prog: Progress, add) -> None:
+    exe = shutil.which(engine)
+    if not exe:
+        return
+    try:
+        subprocess.run([exe, "info"], capture_output=True, timeout=20, check=True)
+    except (subprocess.SubprocessError, OSError):
+        start = "podman machine start" if engine == "podman" else f"start {engine.capitalize()}"
+        with prog.lock:
+            prog.notes.append(
+                f"{engine.capitalize()} isn't running, so its images and containers weren't checked. "
+                f"Start it ({start}), then scan again."
+            )
+        return
+    try:
+        if "images" in kinds:
+            for row in _run_json([exe, "images", "--format", "json"]):
+                image_id = row.get("Id") or row.get("ID")
+                if not image_id:
+                    continue
+                used = row.get("Containers")
+                in_use = isinstance(used, int) and used > 0
+                add(
+                    Item(
+                        id=_new_id(),
+                        kind="images",
+                        label=f"{engine}: {_name(row)} ({str(image_id)[:12]})",
+                        size=parse_size(row.get("Size")),
+                        how="tool",
+                        command=[exe, "image", "rm", str(image_id)],
+                        selectable=not in_use,
+                        note="used by a container" if in_use else "",
+                    )
+                )
+        if "containers" in kinds:
+            for row in _run_json([exe, "ps", "-a", "--format", "json"]):
+                cid = row.get("Id") or row.get("ID")
+                state = str(row.get("State", "")).lower()
+                if not cid:
+                    continue
+                running = state in ("running", "paused", "restarting")
+                add(
+                    Item(
+                        id=_new_id(),
+                        kind="containers",
+                        label=f"{engine}: {_name(row)} ({str(cid)[:12]}, {row.get('Image', '')})",
+                        size=None,
+                        how="tool",
+                        command=[exe, "container", "rm", str(cid)],
+                        selectable=not running,
+                        note="running: stop it first" if running else "",
+                    )
+                )
+        if "volumes" in kinds:
+            unused = {
+                r.get("Name") for r in _run_json([exe, "volume", "ls", "--filter", "dangling=true", "--format", "json"])
+            }
+            for row in _run_json([exe, "volume", "ls", "--format", "json"]):
+                name = row.get("Name")
+                if not name:
+                    continue
+                add(
+                    Item(
+                        id=_new_id(),
+                        kind="volumes",
+                        label=f"{engine}: volume {name}",
+                        size=None,
+                        how="tool",
+                        command=[exe, "volume", "rm", name],
+                        selectable=name in unused,
+                        note="" if name in unused else "used by a container",
+                    )
+                )
+        if "prune" in kinds:
+            # system df's "reclaimable" counts every unused image, but prune without --all removes only dangling
+            # ones: add up those instead. Build cache isn't counted, so this is a lower bound at scan time; what prune
+            # removes is decided when it runs, which the page's own confirmation for it says.
+            dangling = _run_json([exe, "images", "--filter", "dangling=true", "--format", "json"])
+            reclaim = sum(parse_size(r.get("Size")) or 0 for r in dangling)
+            add(
+                Item(
+                    id=_new_id(),
+                    kind="prune",
+                    label=f"{engine} system prune (keeps volumes and tagged images)",
+                    size=reclaim,
+                    how="tool",
+                    command=[exe, "system", "prune", "--force"],
+                    note=f"at scan time {len(dangling)} dangling images; what it removes is decided when it runs",
+                    alone=True,
+                )
+            )
+    except (subprocess.SubprocessError, OSError, json.JSONDecodeError, ValueError) as e:
+        with prog.lock:
+            prog.notes.append(f"Couldn't read {engine}'s list: {e}")
+
+
+def _ollama(prog: Progress, add) -> None:
+    exe = shutil.which("ollama")
+    if not exe:
+        return
+    try:
+        out = subprocess.run([exe, "list"], capture_output=True, text=True, timeout=20, check=True).stdout
+    except (subprocess.SubprocessError, OSError):
+        with prog.lock:
+            prog.notes.append("Ollama isn't running, so its models weren't checked. Start Ollama, then scan again.")
+        return
+    rows = [line.split() for line in out.splitlines()[1:]]
+    rows = [c for c in rows if len(c) >= 4]
+    by_id: dict[str, list[str]] = {}
+    for c in rows:
+        by_id.setdefault(c[1], []).append(c[0])
+    for c in rows:
+        name, model_id = c[0], c[1]
+        twins = [n for n in by_id[model_id] if n != name]
+        note = f"same files as {', '.join(twins)}: frees space only when both are removed" if twins else ""
+        add(
+            Item(
+                id=_new_id(),
+                kind="ollama",
+                label=f"ollama: {name}",
+                size=parse_size(c[2] + c[3]),
+                how="tool",
+                command=[exe, "rm", name],
+                note=note,
+            )
+        )
+
+
+def scan(opts: Options, prog: Progress | None = None) -> list[Item]:
+    """Everything the options ask for, largest first within each kind."""
+    prog = prog or Progress()
+    sizer = _Sizer()
+    items: list[Item] = []
+    now = time.time()
+
+    def add(item: Item) -> None:
+        if not _keep(item, opts, now):
+            return
+        with prog.lock:
+            items.append(item)
+            prog.found += 1
+            prog.bytes += item.size or 0
+
+    tool_kinds = {k.id for k in KINDS if k.source == "containers"} & opts.kinds
+    if tool_kinds or "ollama" in opts.kinds:
+        prog.phase = "asking Docker, Podman and Ollama"
+        for engine in ("docker", "podman", "nerdctl"):
+            if tool_kinds and not prog.cancel.is_set():
+                _containers(engine, tool_kinds, prog, add)
+        if "ollama" in opts.kinds and not prog.cancel.is_set():
+            _ollama(prog, add)
+    prog.phase = "measuring caches"
+    for kind in KINDS:
+        if kind.places and kind.id in opts.kinds and not prog.cancel.is_set():
+            _places(kind, sizer, prog, add)
+    if opts.roots:
+        prog.phase = "looking in your folders"
+        _walk(opts, prog, sizer, add)
+    prog.phase = "cancelled" if prog.cancel.is_set() else "done"
+    order = {k.id: i for i, k in enumerate(KINDS)}
+    items.sort(key=lambda i: (order.get(i.kind, 99), -(i.size or 0), i.label))
+    return items
+
+
+def as_json(items: list[Item]) -> list[dict]:
+    return [asdict(i) for i in items]
+
+
+def kind_of(item: Item) -> Kind | None:
+    return BY_ID.get(item.kind)

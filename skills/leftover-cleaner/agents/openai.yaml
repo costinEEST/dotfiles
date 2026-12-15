@@ -1,0 +1,5 @@
+# Codex reads this file; other agents ignore it.
+interface:
+  display_name: "Leftover Cleaner"
+  short_description: "Find and remove node_modules, venvs, builds, caches, images and models"
+  default_prompt: "Use $leftover-cleaner to free disk space."

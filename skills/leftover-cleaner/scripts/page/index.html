@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Choose what to look for – Leftover cleaner</title>
+  <link rel="stylesheet" href="page.css">
+  <script src="page.js" type="module"></script>
+</head>
+<body>
+  <a class="skip-link" href="#results-heading" id="skip-link" hidden>Skip to what was found</a>
+  <header class="page-header">
+    <h1>Leftover cleaner</h1>
+    <p>Finds what development tools leave behind: <code>node_modules</code>, virtual environments, build folders,
+      caches, container images and models. Nothing is removed until you choose it and confirm.</p>
+  </header>
+
+  <main>
+    <section id="choose" aria-labelledby="choose-heading">
+      <h2 id="choose-heading">1. Choose what to look for</h2>
+      <form id="scan-form" novalidate aria-labelledby="choose-heading">
+        <div id="error-summary" class="error-summary" tabindex="-1" hidden aria-labelledby="error-summary-title">
+          <h3 id="error-summary-title">Fix these to scan</h3>
+          <ul></ul>
+        </div>
+
+        <fieldset>
+          <legend>Where to look</legend>
+          <div class="choice">
+            <input type="radio" id="where-home" name="where" value="home" checked aria-describedby="where-home-hint">
+            <label for="where-home">My home folder (<code id="home-path">~</code>)</label>
+            <p class="hint" id="where-home-hint">Skips Library, Applications and hidden folders such as
+              <code>~/.nvm</code>, where installed tools keep packages of their own.</p>
+          </div>
+          <div class="choice">
+            <input type="radio" id="where-folders" name="where" value="folders">
+            <label for="where-folders">Only these folders</label>
+          </div>
+          <div class="field nested">
+            <label for="folders">Folders to scan, one per line</label>
+            <p class="hint" id="folders-hint">Typing here chooses <q>Only these folders</q>.
+              <span id="folders-suggest"></span></p>
+            <p class="error" id="folders-error" hidden></p>
+            <textarea id="folders" name="folders" rows="3" spellcheck="false" autocapitalize="off"
+              aria-describedby="folders-hint folders-error"></textarea>
+          </div>
+          <div class="field">
+            <label for="skip">Folders to skip, one per line (optional)</label>
+            <p class="error" id="skip-error" hidden></p>
+            <textarea id="skip" name="skip" rows="2" spellcheck="false" autocapitalize="off"
+              aria-describedby="skip-error"></textarea>
+          </div>
+        </fieldset>
+
+        <p class="error" id="kinds-error" hidden></p>
+        <div id="kind-groups"></div>
+
+        <fieldset>
+          <legend>More names to look for</legend>
+          <div class="field">
+            <label for="patterns">Folder or file names, one per line (optional)</label>
+            <p class="hint" id="patterns-hint">A name, not a path. <code>*</code> and <code>?</code> work, for example
+              <code>coverage</code> or <code>*.egg-info</code>. Matches are listed under <q>Your names</q>.</p>
+            <p class="error" id="patterns-error" hidden></p>
+            <textarea id="patterns" name="patterns" rows="2" spellcheck="false" autocapitalize="off"
+              aria-describedby="patterns-hint patterns-error"></textarea>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Show only leftovers of at least</legend>
+          <div class="inline-choices">
+            <span class="choice"><input type="radio" id="size-0" name="min_size" value="0"><label for="size-0">Any size</label></span>
+            <span class="choice"><input type="radio" id="size-1m" name="min_size" value="1000000"><label for="size-1m">1 MB</label></span>
+            <span class="choice"><input type="radio" id="size-10m" name="min_size" value="10000000" checked><label for="size-10m">10 MB</label></span>
+            <span class="choice"><input type="radio" id="size-100m" name="min_size" value="100000000"><label for="size-100m">100 MB</label></span>
+            <span class="choice"><input type="radio" id="size-1g" name="min_size" value="1000000000"><label for="size-1g">1 GB</label></span>
+          </div>
+        </fieldset>
+
+        <fieldset aria-describedby="age-hint">
+          <legend>Show only leftovers unchanged for at least</legend>
+          <p class="hint" id="age-hint">Unchanged means nothing inside changed: an old project you no longer work on.</p>
+          <div class="inline-choices">
+            <span class="choice"><input type="radio" id="age-0" name="min_age" value="0" checked><label for="age-0">Any time</label></span>
+            <span class="choice"><input type="radio" id="age-30" name="min_age" value="30"><label for="age-30">30 days</label></span>
+            <span class="choice"><input type="radio" id="age-90" name="min_age" value="90"><label for="age-90">90 days</label></span>
+            <span class="choice"><input type="radio" id="age-365" name="min_age" value="365"><label for="age-365">1 year</label></span>
+          </div>
+        </fieldset>
+
+        <p class="hint">Scanning only reads. It doesn't change anything.</p>
+        <button type="submit" class="primary" id="scan-button">Scan</button>
+      </form>
+    </section>
+
+    <section id="scan" aria-labelledby="scan-heading" hidden>
+      <h2 id="scan-heading" tabindex="-1">2. Scanning</h2>
+      <div class="progress-row">
+        <label for="scan-progress" id="scan-progress-label">Scan progress</label>
+        <progress id="scan-progress"></progress>
+      </div>
+      <p id="scan-status">Starting…</p>
+      <p class="hint current" id="scan-current"></p>
+      <button type="button" id="stop-scan">Stop scan</button>
+    </section>
+
+    <section id="results" aria-labelledby="results-heading" hidden>
+      <h2 id="results-heading" tabindex="-1">3. What was found</h2>
+      <p id="results-summary"></p>
+      <ul id="notes" class="notes"></ul>
+      <p><button type="button" id="scan-again">Change choices and scan again</button></p>
+
+      <fieldset id="mode-fieldset">
+        <legend>How to remove files and folders</legend>
+        <div class="choice">
+          <input type="radio" id="mode-trash" name="mode" value="trash" checked aria-describedby="mode-trash-hint">
+          <label for="mode-trash">Move to the <span class="trash-name">Trash</span></label>
+          <p class="hint" id="mode-trash-hint">You can put them back from the <span class="trash-name">Trash</span>.
+            The space is freed when you empty it.</p>
+        </div>
+        <div class="choice">
+          <input type="radio" id="mode-permanent" name="mode" value="permanent" aria-describedby="mode-permanent-hint">
+          <label for="mode-permanent">Delete permanently</label>
+          <p class="hint" id="mode-permanent-hint">Frees the space at once. It can't be undone.</p>
+        </div>
+        <p class="hint">Caches, containers and models are always removed with their tool's own command, whichever you
+          choose here.</p>
+      </fieldset>
+
+      <div id="groups"></div>
+    </section>
+
+    <section id="finished" aria-labelledby="finished-heading" hidden>
+      <h2 id="finished-heading" tabindex="-1">Finished</h2>
+      <p>The cleaner has stopped. You can close this tab.</p>
+      <p id="finished-summary"></p>
+    </section>
+  </main>
+
+  <div class="action-bar" id="action-bar" hidden>
+    <p id="selection-summary">Nothing selected</p>
+    <p id="delete-progress" class="hint"></p>
+    <div class="buttons">
+      <button type="button" class="danger" id="delete-selected">Remove selected…</button>
+      <button type="button" id="finish">Finish</button>
+    </div>
+  </div>
+
+  <div id="announcer" class="visually-hidden" aria-live="polite"></div>
+
+  <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-how">
+    <form method="dialog">
+      <h1 id="confirm-title">Remove?</h1>
+      <p id="confirm-how"></p>
+      <div id="confirm-list"></div>
+      <p id="confirm-space"></p>
+      <p id="confirm-warn" class="warning" hidden></p>
+      <div class="choice" id="ack-wrap" hidden>
+        <input type="checkbox" id="ack" name="ack">
+        <label for="ack" id="ack-label">I understand this can't be undone</label>
+      </div>
+      <div class="buttons">
+        <button value="cancel" formnovalidate autofocus>Cancel</button>
+        <button value="confirm" class="danger" id="confirm-button">Remove</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
