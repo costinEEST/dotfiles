@@ -32,8 +32,9 @@ SKILL.md was loaded from. Run it by that full path, from any folder, with `pytho
    without use. `status` says whether it is running.
 
 **Questions without removing** ("how big are my node_modules?"): `python3 -I leftovers.py scan` only reads. It takes
-`--root FOLDER`, `--kind ID` (repeat; `leftovers.py kinds` lists them), `--pattern NAME`, `--min-size BYTES`,
-`--min-age DAYS` and `--json`. Without `--root` it scans the home folder (about 10 s, a minute on a cold disk).
+`--root FOLDER`, `--skip FOLDER`, `--kind ID` (repeat; `leftovers.py kinds` lists them), `--pattern NAME`,
+`--min-size BYTES`, `--min-age DAYS` and `--json`. Without `--root` it scans the home folder (about 10 s, a minute on a
+cold disk).
 
 ## Rules
 

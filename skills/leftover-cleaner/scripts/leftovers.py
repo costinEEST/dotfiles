@@ -233,8 +233,23 @@ def cmd_scan(args) -> int:
     if unknown:
         print(f"error: unknown kind {', '.join(sorted(unknown))}; see `kinds`", file=sys.stderr)
         return 2
+    skip = []
+    for text in args.skip or []:
+        p = guard.norm(_absolute(text))  # as the page does: a relative folder counts from here
+        if not p.exists():
+            print(f"error: no such folder to skip: {text}", file=sys.stderr)
+            return 2
+        if not p.is_dir():
+            print(f"error: not a folder, --skip takes folders only: {text}", file=sys.stderr)
+            return 2
+        skip.append(p)
     opts = scanner.Options(
-        roots=roots, kinds=chosen, patterns=args.pattern or [], min_size=args.min_size, min_age_days=args.min_age
+        roots=roots,
+        kinds=chosen,
+        patterns=args.pattern or [],
+        skip=skip,
+        min_size=args.min_size,
+        min_age_days=args.min_age,
     )
     t = time.time()
     prog = scanner.Progress()
@@ -294,6 +309,7 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--root", action="append", help="folder to scan (repeat; default: home folder)")
     sc.add_argument("--kind", action="append", help="kind id (repeat; default: the project kinds that are on)")
     sc.add_argument("--pattern", action="append", help="extra folder or file name, glob allowed (repeat)")
+    sc.add_argument("--skip", action="append", help="folder to leave out, with all in it (repeat)")
     sc.add_argument("--min-size", type=int, default=0, help="bytes")
     sc.add_argument("--min-age", type=int, default=0, help="days unchanged")
     sc.add_argument("--json", action="store_true")

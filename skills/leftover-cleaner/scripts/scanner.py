@@ -55,6 +55,9 @@ class Options:
     skip: list[Path] = field(default_factory=list)
     min_size: int = 0
     min_age_days: int = 0
+    # The skipped folders' identities, taken when the scan starts: a folder moved after that is
+    # still known, so removal can refuse a leftover it was moved into.
+    skip_ids: set[tuple[int, int]] = field(default_factory=set)
 
 
 class Progress:
@@ -121,7 +124,9 @@ class _Sizer:
                             continue
                         newest = max(newest, st.st_mtime)
                         if stat.S_ISDIR(st.st_mode):
-                            if st.st_dev == dev:  # not a disk mounted inside it
+                            # Not a disk mounted inside it. Windows lists no disk numbers; a volume
+                            # mounted in a folder is a junction there, which isn't entered.
+                            if WIN or st.st_dev == dev:
                                 stack.append(e.path)
                         else:
                             files += 1
@@ -162,6 +167,81 @@ def other_disk_inside(top: str) -> str | None:
     return None
 
 
+WIN = os.name == "nt"
+
+
+def entry_stat(e: os.DirEntry) -> os.stat_result:
+    """A listing entry's own stat, not following links. On Windows the listing leaves st_dev and
+    st_ino at 0 (as Python's documentation says), so the file itself is asked."""
+    return os.lstat(e.path) if WIN else e.stat(follow_symlinks=False)
+
+
+def _ident(st: os.stat_result) -> tuple[int, int]:
+    return st.st_dev, st.st_ino
+
+
+class Skips:
+    """The folders to leave out, known by identity (disk and inode) rather than by name, so any
+    spelling of one matches: another case on a disk that ignores case, a path through a link."""
+
+    def __init__(self, folders) -> None:
+        self.ids: dict[tuple[int, int], Path] = {}
+        self.holders: dict[tuple[int, int], Path] = {}  # the folders above a skipped one
+        for sk in folders:
+            try:
+                self.ids[_ident(os.stat(sk))] = Path(sk)
+            except OSError:
+                continue
+            for parent in Path(sk).parents:
+                with contextlib.suppress(OSError):
+                    self.holders.setdefault(_ident(os.stat(parent)), Path(sk))
+
+    def skipped(self, st: os.stat_result) -> bool:
+        return _ident(st) in self.ids
+
+    def held(self, st: os.stat_result) -> Path | None:
+        """The skipped folder inside this one: removing this one would take it along."""
+        return self.holders.get(_ident(st))
+
+    def covering(self, path: str | Path) -> Path | None:
+        """The skipped folder that `path` is, or is inside."""
+        if not self.ids:
+            return None
+        p = Path(os.path.abspath(path))
+        for folder in [p, *p.parents]:
+            with contextlib.suppress(OSError):
+                sk = self.ids.get(_ident(os.stat(folder)))
+                if sk:
+                    return sk
+        return None
+
+
+def skipped_inside(top: str, ids: set[tuple[int, int]]) -> str | None:
+    """Why removing `top` could take a skipped folder (known by identity) along, or None.
+
+    A folder it can't read might hold one, so that refuses too: removal would carry it along unseen.
+    """
+    if not ids:
+        return None
+    stack = [top]
+    while stack:
+        folder = stack.pop()
+        try:
+            dev = os.lstat(folder).st_dev
+            with os.scandir(folder) as it:
+                for e in it:
+                    if not e.is_dir(follow_symlinks=False):
+                        continue
+                    # inode() needs no system call where the listing has it (not on Windows).
+                    ident = _ident(entry_stat(e)) if WIN else (dev, e.inode())
+                    if ident in ids:
+                        return f"a folder you chose to skip is now inside it, at {e.path}"
+                    stack.append(e.path)
+        except OSError as e:
+            return f"couldn't look inside {folder} ({e.strerror}) to make sure no folder you chose to skip is there"
+    return None
+
+
 def _keep(item: Item, opts: Options, now: float) -> bool:
     if item.size is not None and item.size < opts.min_size:
         return False
@@ -171,14 +251,19 @@ def _keep(item: Item, opts: Options, now: float) -> bool:
 def _walk(opts: Options, prog: Progress, sizer: _Sizer, add) -> None:
     """Walk the roots in parallel; each match is measured and passed to add()."""
     q: queue.Queue = queue.Queue()
+    skips = Skips(guard.norm(sk) for sk in opts.skip)
     for root in opts.roots:
+        kept = skips.covering(root)  # skips win: a root that is or is in a skipped folder isn't scanned
+        if kept:
+            with prog.lock:
+                prog.notes.append(f"Didn't scan {root}: it is or is inside {kept}, a folder you chose to skip.")
+            continue
         try:
             q.put((root, root, os.lstat(root).st_dev))
         except OSError as e:
             with prog.lock:
                 prog.notes.append(f"Couldn't read {root}: {e.strerror}")
     home_scan = any(guard.same(r, guard.HOME) for r in opts.roots)
-    skips = [guard.norm(s) for s in opts.skip]
     self_ignore = "self-ignoring" in opts.kinds
     # Linux mount points below a root, as the walk spells them (a root may be reached through a
     # link). A bind mount keeps the disk number, so the st_dev check below can't see it.
@@ -190,6 +275,11 @@ def _walk(opts: Options, prog: Progress, sizer: _Sizer, add) -> None:
 
     def found(path: Path, root: Path, kind_id: str, is_dir: bool) -> None:
         st = os.lstat(path)  # before measuring: the identity checked again before removal
+        kept = skips.held(st) if is_dir else None
+        if kept:
+            with prog.lock:
+                prog.notes.append(f"Left out {path}: it holds {kept}, a folder you chose to skip.")
+            return
         if is_dir:
             size, files, newest = sizer.measure(str(path), prog.cancel)
         else:
@@ -233,8 +323,11 @@ def _walk(opts: Options, prog: Progress, sizer: _Sizer, add) -> None:
                 skipped = is_dir and guard.skip_dir(path, e.name, home_scan)
                 if skipped and e.name in guard.SKIP_NAMES:
                     continue  # never .git and the like, not even by a pattern
-                if is_dir and (e.stat(follow_symlinks=False).st_dev != dev or e.path in mounts):
+                st = entry_stat(e) if is_dir else None
+                if st and (st.st_dev != dev or e.path in mounts):
                     continue  # another disk mounted here: neither a leftover nor a place to look
+                if st and skips.skipped(st):
+                    continue  # a folder the user chose to skip: never a leftover, never entered
                 if opts.patterns and not skipped and any(fnmatch.fnmatchcase(e.name, p) for p in opts.patterns):
                     if not e.is_symlink():
                         found(path, root, "pattern", is_dir)
@@ -245,7 +338,7 @@ def _walk(opts: Options, prog: Progress, sizer: _Sizer, add) -> None:
                 if kind:
                     found(path, root, kind.id, True)
                     continue
-                if skipped or any(guard.same(path, s) for s in skips):
+                if skipped:
                     continue
                 q.put((path, root, dev))
             except OSError:
@@ -272,13 +365,20 @@ def _walk(opts: Options, prog: Progress, sizer: _Sizer, add) -> None:
         t.join()
 
 
-def _places(kind: Kind, sizer: _Sizer, prog: Progress, add) -> None:
+def _places(kind: Kind, sizer: _Sizer, prog: Progress, add, skips: Skips) -> None:
     assert kind.places is not None
     command = kind.command() if kind.command else None
     for place in kind.places():
         targets = sorted(p for p in place.iterdir() if p.is_dir() and not p.is_symlink()) if kind.children else [place]
         for t in targets:
+            if skips.covering(t):  # the cache is, or is inside, a skipped folder
+                continue
             st = os.lstat(t)
+            kept = skips.held(st)
+            if kept:
+                with prog.lock:
+                    prog.notes.append(f"Left out {t}: it holds {kept}, a folder you chose to skip.")
+                continue
             size, files, newest = sizer.measure(str(t), prog.cancel)
             item = Item(
                 id=_new_id(),
@@ -484,6 +584,7 @@ def scan(opts: Options, prog: Progress | None = None) -> list[Item]:
     sizer = _Sizer()
     items: list[Item] = []
     now = time.time()
+    opts.skip_ids = set(Skips(guard.norm(sk) for sk in opts.skip).ids)
 
     def add(item: Item) -> None:
         if not _keep(item, opts, now):
@@ -502,9 +603,10 @@ def scan(opts: Options, prog: Progress | None = None) -> list[Item]:
         if "ollama" in opts.kinds and not prog.cancel.is_set():
             _ollama(prog, add)
     prog.phase = "measuring caches"
+    skips = Skips(guard.norm(sk) for sk in opts.skip)
     for kind in KINDS:
         if kind.places and kind.id in opts.kinds and not prog.cancel.is_set():
-            _places(kind, sizer, prog, add)
+            _places(kind, sizer, prog, add, skips)
     if opts.roots:
         prog.phase = "looking in your folders"
         _walk(opts, prog, sizer, add)

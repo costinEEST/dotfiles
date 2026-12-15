@@ -123,6 +123,8 @@ class Session:
                 p = guard.norm(ln.strip())
                 if not p.exists():
                     errors["skip"] = f"No such folder: {ln.strip()}."
+                elif not p.is_dir():
+                    errors["skip"] = f"Not a folder: {ln.strip()}. Skip folders takes folders only."
                 skip.append(p)
         patterns = [ln.strip() for ln in str(body.get("patterns", "")).splitlines() if ln.strip()]
         for pat in patterns:

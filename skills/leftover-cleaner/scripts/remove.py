@@ -14,7 +14,7 @@ from pathlib import Path
 
 import guard
 from kinds import BY_ID, MAC, WIN, match, self_ignoring
-from scanner import Item, Options, _Sizer, other_disk_inside
+from scanner import Item, Options, _Sizer, other_disk_inside, skipped_inside
 
 
 def recheck(item: Item, opts: Options, allowed_places: list[Path]) -> str:
@@ -42,6 +42,10 @@ def recheck(item: Item, opts: Options, allowed_places: list[Path]) -> str:
             return "its .gitignore changed: it no longer ignores itself"
     elif kind and kind.names and match(path, {kind.id}) is None:
         return f"it no longer looks like {kind.label} (a file that marks it is gone)"
+    if item.is_dir:
+        why = skipped_inside(str(path), opts.skip_ids)
+        if why:
+            return why
     return ""
 
 

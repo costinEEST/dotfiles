@@ -8,7 +8,9 @@ small test folder to your real Trash, so it runs only when LEFTOVER_TEST_TRASH=1
 
 from __future__ import annotations
 
+import contextlib
 import http.client
+import io
 import json
 import os
 import stat
@@ -234,6 +236,67 @@ class ScanTest(Fixture):
         found = self.rel(self.scan(skip=[self.root / "py"]))
         self.assertFalse([p for p in found if p.startswith("py/")])
 
+    def test_a_skipped_leftover_is_not_found(self) -> None:
+        found = self.rel(self.scan(skip=[self.root / "web app" / "node_modules"]))
+        self.assertNotIn("web app/node_modules", found)
+        self.assertIn("web app/.next", found)
+
+    def test_a_leftover_holding_a_skipped_folder_is_left_out(self) -> None:
+        kept = self.root / "web app" / "node_modules" / "left-pad"
+        prog = scanner.Progress()
+        opts = scanner.Options(roots=[self.root], kinds=PROJECT_KINDS, skip=[kept])
+        found = self.rel(scanner.scan(opts, prog))
+        self.assertNotIn("web app/node_modules", found)  # removing it would take left-pad along
+        self.assertTrue([n for n in prog.notes if "web app/node_modules" in n and "left-pad" in n], prog.notes)
+
+    def test_skips_apply_when_the_root_is_reached_through_a_link(self) -> None:
+        link = Path(self.tmp.name) / "link-to-fx"
+        link.symlink_to(self.root)
+        opts = scanner.Options(roots=[link], kinds=PROJECT_KINDS, skip=[guard.norm(self.root / "py")])
+        found = [str(Path(i.path).relative_to(link)) for i in scanner.scan(opts)]
+        self.assertFalse([p for p in found if p.startswith("py/")])
+        self.assertIn("web app/node_modules", found)
+
+    def test_skips_win_over_roots(self) -> None:
+        web = self.root / "web app"
+        for roots, skip in [([web], web), ([web / "node_modules"], web), ([self.root, web], web)]:
+            prog = scanner.Progress()
+            items = scanner.scan(scanner.Options(roots=roots, kinds=PROJECT_KINDS, skip=[skip]), prog)
+            self.assertFalse([i.path for i in items if i.path.startswith(str(web))], (roots, skip))
+        self.assertTrue([n for n in prog.notes if "Didn't scan" in n], prog.notes)
+
+    def test_a_cache_inside_a_skipped_folder_is_left_out(self) -> None:
+        import types
+
+        cache = self.root / "cache-home" / ".bun" / "install" / "cache"
+        cache.mkdir(parents=True)
+        kind = types.SimpleNamespace(id="bun", places=lambda: [cache], children=False, command=None)
+        offered: list = []
+        skips = scanner.Skips([guard.norm(self.root / "cache-home")])
+        scanner._places(kind, scanner._Sizer(), scanner.Progress(), offered.append, skips)
+        self.assertEqual(offered, [])
+
+    def test_skips_match_another_case_where_the_disk_ignores_case(self) -> None:
+        web = self.root / "web app"
+        other_case = self.root / "WEB APP"
+        if not (other_case.exists() and os.path.samefile(web, other_case)):
+            self.skipTest("this disk tells case apart")
+        found = self.rel(self.scan(skip=[other_case]))
+        self.assertFalse([p for p in found if p.startswith("web app/")])
+
+    def test_scan_command_takes_skip(self) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = leftovers.main(["scan", "--root", str(self.root), "--skip", str(self.root / "py"), "--json"])
+        self.assertEqual(code, 0)
+        paths = [i["path"] for i in json.loads(out.getvalue())["items"]]
+        self.assertFalse([p for p in paths if p.startswith(str(self.root / "py"))])
+        self.assertTrue(paths)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = leftovers.main(["scan", "--root", str(self.root), "--skip", str(self.root / "nowhere")])
+        self.assertEqual(code, 2)
+        self.assertIn("no such folder to skip", err.getvalue())
+
 
 class GuardTest(Fixture):
     def check(self, path: Path, **kw) -> str:
@@ -304,6 +367,50 @@ class GuardTest(Fixture):
         self.assertIsNone(guard.check_root(str(self.root / "nope"))[0])
         self.assertEqual(guard.check_root("~")[0], guard.norm(Path.home()))
         self.assertIsNone(guard.check_root(str(Path.home().parent))[0])
+
+    def test_recheck_refuses_a_skipped_folder_moved_inside(self) -> None:
+        kept = self.root / "py" / "kept"
+        kept.mkdir()
+        opts = scanner.Options(roots=[self.root], kinds=PROJECT_KINDS, skip=[kept])
+        item = next(i for i in scanner.scan(opts) if i.path.endswith("web app/node_modules"))
+        self.assertEqual(remove.recheck(item, opts, []), "")
+        kept.rename(self.root / "web app" / "node_modules" / "left-pad" / "kept")  # after the scan
+        self.assertIn("a folder you chose to skip", remove.recheck(item, opts, []))
+        for mode in ("trash", "permanent"):
+            self.assertEqual(remove.remove(item, mode, opts, [])[0], "refused")
+        self.assertTrue((self.root / "web app" / "node_modules" / "left-pad" / "kept").is_dir())
+
+    def test_recheck_refuses_when_it_cant_look_inside(self) -> None:
+        from unittest import mock
+
+        kept = self.root / "py" / "kept"
+        kept.mkdir()
+        opts = scanner.Options(roots=[self.root], kinds=PROJECT_KINDS, skip=[kept])
+        item = next(i for i in scanner.scan(opts) if i.path.endswith("web app/node_modules"))
+        left_pad = self.root / "web app" / "node_modules" / "left-pad"
+        kept.rename(left_pad / "kept")
+        real = os.scandir
+
+        def scandir(path):
+            if os.path.samefile(path, left_pad):
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path)
+
+        with mock.patch.object(scanner.os, "scandir", scandir):
+            self.assertIn("couldn't look inside", remove.recheck(item, opts, []))
+            for mode in ("trash", "permanent"):
+                self.assertEqual(remove.remove(item, mode, opts, [])[0], "refused")
+        self.assertTrue((left_pad / "kept").is_dir())
+
+    def test_skip_folders_takes_folders_only(self) -> None:
+        log = self.root / "keep.log"
+        log.write_text("x")
+        _, errors = server.Session().parse({"where": "folders", "folders": str(self.root), "skip": str(log)})
+        self.assertIn("Not a folder", errors["skip"])
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = leftovers.main(["scan", "--root", str(self.root), "--skip", str(log)])
+        self.assertEqual(code, 2)
+        self.assertIn("not a folder", err.getvalue())
 
     def test_recheck_needs_the_marker(self) -> None:
         items = {Path(i.path).parent.name: i for i in self.scan() if i.kind == "rust-target"}
