@@ -5,6 +5,8 @@
 #   ./install.sh --dry-run   say what it would do, change nothing
 #   ./install.sh --brew      also install Homebrew if missing, then the Brewfile
 #   ./install.sh --apps      also the apps in Brewfile.apps (macOS; implies --brew)
+#   ./install.sh --skills    also install or update this repo's skills and the
+#                            sync-skills rule for Codex, Claude Code and Kiro
 #
 # A file already in your home folder is never overwritten: if it differs from the
 # repo's, it is renamed to <name>.bak-<date> first. Works with macOS's bash 3.2.
@@ -13,13 +15,15 @@ set -euo pipefail
 dry=0
 brew=0
 apps=0
+skills=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) dry=1 ;;
     --brew) brew=1 ;;
     --apps) brew=1 apps=1 ;;
+    --skills) skills=1 ;;
     -h | --help)
-      sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -132,6 +136,28 @@ if [ "$brew" = 1 ]; then
     echo "error: Homebrew didn't install; see the messages above" >&2
     exit 1
   fi
+fi
+
+if [ "$skills" = 1 ]; then
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "error: --skills needs python3 (3.9 or later)" >&2
+    exit 1
+  fi
+  convert=(python3 "$repo/scripts/convert-skill.py" --global)
+  [ "$dry" = 1 ] && convert+=(--dry-run)
+  skill_dirs=()
+  for d in "$repo"/skills/*/; do
+    [ -f "$d/SKILL.md" ] && skill_dirs+=("${d%/}")
+  done
+  # Codex and Claude Code get links to the folders here, so later edits need no re-run.
+  # Kiro ignores linked skills and gets copies; --force replaces the copies an earlier run made.
+  for agent in codex claude kiro; do
+    force=()
+    [ "$agent" = kiro ] && force=(--force)
+    echo "skills   for $agent"
+    "${convert[@]}" --target "$agent" ${force[@]+"${force[@]}"} "${skill_dirs[@]}"
+    "${convert[@]}" --target "$agent" ${force[@]+"${force[@]}"} --as rule "$repo/scripts/sync-skills-rule.md"
+  done
 fi
 
 if [ "${#backups[@]}" -gt 0 ]; then

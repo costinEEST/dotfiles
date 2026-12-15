@@ -11,15 +11,10 @@
 
 ## Install a skill for every agent
 
-The folders here are the originals. `convert-skill.py` installs them at user level, so they work in every project:
-Codex and Claude Code get a symlink to this folder, Kiro a copy (it ignores symlinked skills).
-
-```sh
-for agent in codex claude kiro; do python3 scripts/convert-skill.py skills/document-reader --global --target "$agent"; done
-```
-
-After a change to a skill, Codex and Claude Code see it at once through the link. Kiro's copy is a real file: run the
-Kiro line again with `--force` to replace it.
+The folders here are the originals. `./install.sh --skills`, from the root of the repository, installs all of them at
+user level, so they work in every project: Codex and Claude Code get a symlink to this folder, Kiro a copy (it ignores
+symlinked skills). After a change to a skill, Codex and Claude Code see it at once through the link; run the command
+again to refresh Kiro's copy. See [Update](../README.md#update).
 
 `document-reader` keeps its documents and their text in `.document-reader/` at the project root (or
 `$DOCUMENT_READER_HOME`): the one place an agent's sandbox can always write, such as Codex's. The folder ignores itself

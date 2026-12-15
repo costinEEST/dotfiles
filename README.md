@@ -1,35 +1,110 @@
-# Set up a machine
+# dotfiles
+
+Shell settings, Homebrew lists, and skills for coding agents (Codex, Claude Code, Kiro), with the script that makes
+one agent's skills work in the others.
+
+- [Set up a machine](#set-up-a-machine)
+- [Update](#update)
+- [`install.sh` options](#installsh-options)
+- [Settings for one machine only](#settings-for-one-machine-only)
+- [What is in the repository](#what-is-in-the-repository)
+- [Skills for coding agents](#skills-for-coding-agents)
+- [Checks before a commit](#checks-before-a-commit)
+
+## Set up a machine
+
+Clone the repository anywhere and run `install.sh` from the clone. Every command below runs from the root of the
+clone.
 
 ```sh
-git clone git@github.com:costinEEST/dotfiles.git ~/Desktop/github/dotfiles
-~/Desktop/github/dotfiles/install.sh --dry-run   # what it would do
-~/Desktop/github/dotfiles/install.sh             # link the shell files
-~/Desktop/github/dotfiles/install.sh --brew      # also Homebrew and the Brewfile
-~/Desktop/github/dotfiles/install.sh --apps      # also the apps in Brewfile.apps (macOS)
+git clone git@github.com:costinEEST/dotfiles.git
+cd dotfiles
+./install.sh --dry-run    # see what it would do
+./install.sh --skills     # link the shell files, install the skills
 ```
 
-[`install.sh`](install.sh) links `.zshenv`, `.zprofile`, `.zshrc` and `.zsh/*.zsh` into your home folder, so editing
-them here changes your shell. Run it again whenever you like: links already in place are left alone. A file that is
-already in your home folder and differs from the repo's is renamed to `<name>.bak-<date>`, never overwritten.
-`--brew` installs Homebrew if it is missing, then the command-line tools in [`Brewfile`](Brewfile); `--apps` also
-installs the apps in [`Brewfile.apps`](Brewfile.apps). Both lists are what this Mac has now: trim them for a new one.
-It needs only the bash that comes with macOS. Linking also works on Linux; `--brew` is meant for macOS and untested on Linux
-(the Brewfile's Java cask is skipped elsewhere, and `--apps` is macOS only).
+Add `--brew` or `--apps` on a new Mac (see [options](#installsh-options)).
 
-Lines that belong to one machine go in `~/.zshrc.local`, which `.zshrc` loads and the repo doesn't hold. Installers
-(nvm, acme.sh, Kiro) append to `~/.zshrc`, which is a link into the repo, so their lines show up in `git status`: move
-them to `~/.zshrc.local`.
+The files in your home folder become links to the clone, so keep the clone where it is. If you move it, run
+`./install.sh` again from its new place: the old links are renamed to `<name>.bak-<date>` and new ones are made.
 
-# Scripts
+## Update
 
-| File | What it is |
+```sh
+git pull
+./install.sh --skills
+```
+
+This one command brings Codex, Claude Code and Kiro up to date with the skills in [`skills/`](skills/README.md) and
+with the [sync-skills rule](scripts/sync-skills-rule.md):
+
+- **Codex and Claude Code** get links to the skill folders in the clone, so `git pull` alone updates them. The command
+  is needed only for a new skill.
+- **Kiro** ignores linked skills and gets copies, which the command replaces. A skill of yours in `~/.kiro/skills`
+  with the same name as one here is replaced too.
+- A skill deleted from `skills/` stays installed; remove it from `~/.agents/skills`, `~/.claude/skills` and
+  `~/.kiro/skills` yourself.
+
+Skills of a project, in its own `.agents/skills`, `.claude/skills` or `.kiro/skills` folder, are converted by the
+agents themselves once the rule is installed: see
+[Make agents convert skills on their own](scripts/convert-skill.md#make-agents-convert-skills-on-their-own).
+
+## `install.sh` options
+
+| Command | What it does |
 |---|---|
-| [`scripts/convert-skill.py`](scripts/convert-skill.py) | Makes the skills and rules of one coding agent (Codex, Claude Code, Kiro, Cursor, Copilot, ...) available to Codex, Claude Code or Kiro. Python 3.9+, no dependencies. **Documentation: [`scripts/convert-skill.md`](scripts/convert-skill.md).** |
-| [`skills/`](skills/README.md) | Skills kept here and installed for every agent with `convert-skill.py --global`: [`document-reader`](skills/document-reader/SKILL.md) reads long PDFs, e-books, Word, PowerPoint and LaTeX files a part at a time. Also: [how to write a skill: Jev to design, Osmani to audit](skills/README.md#writing-a-skill-jev-to-design-osmani-to-audit), and [what Codex taught us](skills/README.md#what-codex-taught-us-about-skills-written-in-claude-code). |
-| [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | A user-level rule that makes Codex, Claude Code and Kiro run `convert-skill.py --sync` once per session, so a project's skills work in whichever agent opens it. See [Make agents convert skills on their own](scripts/convert-skill.md#make-agents-convert-skills-on-their-own). |
+| `./install.sh` | Links `.zshenv`, `.zprofile`, `.zshrc` and `.zsh/*.zsh` into your home folder. |
+| `--dry-run` | Says what it would do and changes nothing. Combines with the others. |
+| `--brew` | Also installs Homebrew if it is missing, then the command-line tools in [`Brewfile`](Brewfile). |
+| `--apps` | Also the apps in [`Brewfile.apps`](Brewfile.apps). macOS only; implies `--brew`. |
+| `--skills` | Also installs or updates the skills and the sync-skills rule for Codex, Claude Code and Kiro (see [Update](#update)). Needs Python 3.9+. |
+| `--help` | Lists the options. |
 
-Quick start, from a project root:
+Running it again is safe: links already in place are left alone. A file in your home folder that differs from the
+repo's is renamed to `<name>.bak-<date>`, never overwritten. It needs only the bash that comes with macOS.
+
+Both Brewfiles list what this Mac has now: trim them for a new one. Linking works on Linux too; `--brew` is meant for
+macOS and untested on Linux (the Java cask is skipped there).
+
+## Settings for one machine only
+
+Lines that belong to one machine go in `~/.zshrc.local`, which `.zshrc` loads and the repository doesn't hold.
+
+Installers such as nvm, acme.sh and Kiro append to `~/.zshrc`. That file is a link into the repository, so their lines
+show up in `git status`: move them to `~/.zshrc.local`.
+
+## What is in the repository
+
+| Path | What it is |
+|---|---|
+| [`.zshenv`](.zshenv) | Every shell: Rust's environment, `~/.local/bin` on the `PATH`, telemetry opt-out. |
+| [`.zprofile`](.zprofile) | Login shells: Homebrew, then [`.zsh/env.zsh`](.zsh/env.zsh) (LLVM, Java 25, labctl, `PATH` order). |
+| [`.zshrc`](.zshrc) | Interactive shells: the modules in [`.zsh/`](.zsh), then `~/.zshrc.local`. |
+| [`.zsh/functions.zsh`](.zsh/functions.zsh) | `tree`, with a `find` fallback when tree isn't installed. |
+| [`.zsh/completions.zsh`](.zsh/completions.zsh) | zsh completion, and labctl's when it is installed. |
+| [`Brewfile`](Brewfile), [`Brewfile.apps`](Brewfile.apps) | Command-line tools and apps for `--brew` and `--apps`. |
+| [`install.sh`](install.sh) | The installer above. |
+| [`skills/`](skills/README.md) | Skills for every agent: `document-reader` and `leftover-cleaner`. |
+| [`scripts/convert-skill.py`](scripts/convert-skill.py) | Makes one agent's skills and rules available to another. Python 3.9+, no dependencies. |
+| [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The rule that makes each agent run `convert-skill.py --sync` once per session. |
+| [`ruff.toml`](ruff.toml) | Lint settings for the Python scripts. |
+
+## Skills for coding agents
+
+| Document | Read it for |
+|---|---|
+| [`skills/README.md`](skills/README.md) | What each skill does and needs, and how to write a skill. |
+| [`skills/document-reader/SKILL.md`](skills/document-reader/SKILL.md) | Reading long PDFs, e-books, Word, PowerPoint and LaTeX files a part at a time. |
+| [`skills/leftover-cleaner/SKILL.md`](skills/leftover-cleaner/SKILL.md) | Freeing disk space from `node_modules`, build folders, caches and containers; its commands and tests. |
+| [`scripts/convert-skill.md`](scripts/convert-skill.md) | Every option of `convert-skill.py`: converting a project, running it from GitHub without a clone, what to commit. |
+| [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The command each agent runs, Windows included. |
+
+## Checks before a commit
 
 ```sh
-bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/costinEEST/dotfiles/main/scripts/convert-skill.py | python3 - --sync --target kiro'
+uvx ruff check .
+./install.sh --dry-run --skills
 ```
+
+`leftover-cleaner` has its own tests: see "Testing a change to the skill" in its
+[`SKILL.md`](skills/leftover-cleaner/SKILL.md).

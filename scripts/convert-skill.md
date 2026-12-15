@@ -99,7 +99,7 @@ curl -fsSL https://raw.githubusercontent.com/costinEEST/dotfiles/main/scripts/co
 If the download fails, `curl` prints an error such as `curl: (56) The requested URL returned error: 404`. Python then receives an empty script, does nothing, and the pipeline still exits with 0, because a shell reports the exit code of the last command in a pipe. That is fine when you read the output yourself. In a script, or anywhere the exit code matters, run the pipe with `pipefail` so a failed download is a failed command:
 
 ```sh
-bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/costinEEST/dotfiles/main/scripts/convert-skill.py | python3 - --sync --target kiro'
+bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/costinEEST/dotfiles/main/scripts/convert-skill.py | python3 - <SOURCE> --target kiro'
 ```
 
 If this repository is private, `curl` cannot download the script. Use the GitHub CLI instead:
@@ -240,13 +240,9 @@ The instruction is a short Markdown rule, [`sync-skills-rule.md`](sync-skills-ru
 
 ### Install the rule with the script
 
-`convert-skill.py` can install the rule itself. It writes to the right place for each agent and operating system and adds the Kiro front matter. For Codex and Claude Code it replaces its own block in `AGENTS.md`/`CLAUDE.md` when you run it again. For Kiro the rule is a whole file, so after the rule changes, a re-run reports `conflict` and you need to add `--force` to replace it:
+`convert-skill.py` can install the rule itself. It writes to the right place for each agent and operating system and adds the Kiro front matter. For Codex and Claude Code it replaces its own block in `AGENTS.md`/`CLAUDE.md` when you run it again. For Kiro the rule is a whole file, so after the rule changes, a re-run reports `conflict` and you need to add `--force` to replace it.
 
-```sh
-python3 scripts/convert-skill.py scripts/sync-skills-rule.md --as rule --global --target codex
-python3 scripts/convert-skill.py scripts/sync-skills-rule.md --as rule --global --target claude
-python3 scripts/convert-skill.py scripts/sync-skills-rule.md --as rule --global --target kiro
-```
+From a checkout of this repository, `./install.sh --skills` does this for all three agents, `--force` for Kiro included, along with the skills in [`skills/`](../skills/README.md). See [Update](../README.md#update).
 
 Without a checkout of this repository (repeat with `claude` and `kiro`):
 
