@@ -1,6 +1,6 @@
 ---
 name: pdf-reader
-description: Read, search and cite long PDFs a page at a time. Use when the user gives a PDF file or link (book, paper, slides, datasheet, manual) to answer questions from, search, summarise or quote, instead of reading the whole file. Downloads it, indexes one text file per page, shows pages with printed and PDF page numbers, renders a page as an image, and removes it afterwards.
+description: Read, search and cite long PDFs a page at a time. Use when the user gives a PDF file or link (book, paper, slides, datasheet, manual) to answer questions from, search, summarise or quote, instead of reading the whole file. Downloads it, indexes one text file per page, shows pages with printed and PDF page numbers, renders a page as an image, and keeps it for later questions.
 ---
 
 # Reading PDFs a page at a time
@@ -20,7 +20,8 @@ PDF is downloaded again next time. If uv can't write its own cache, prefix the u
 
 ## Steps
 
-1. **Add the PDF (uv):** `pdfread.py add <URL or path> [--slug NAME]`. A URL is downloaded into the library; a local
+1. **Add the PDF (uv):** first `pdfread.py list`: a PDF already there needs no `add`, go to step 2. Else
+   `pdfread.py add <URL or path> [--slug NAME]`. A URL is downloaded into the library; a local
    file stays where it is. Prints the slug and the page count. A warning that most pages have no text means a scanned
    PDF: search finds nothing, look at the pages with `render`.
 2. **Find the pages:** `pdfread.py search '<regex>' [--doc SLUG] [-C 2]`, case-insensitive. A hit reads
@@ -33,9 +34,9 @@ PDF is downloaded again next time. If uv can't write its own cache, prefix the u
    only the pictures embedded in the page.
 4. **Answer and cite:** use the printed page for the reader ("*Title*, p.93"), and add the PDF page when they will open
    the file ("p.93 (PDF 114)").
-5. **Clean up when the user is done with it:** `pdfread.py remove SLUG` deletes the downloaded PDF and its text;
-   removing the last one deletes `.pdf-reader/` too. A local PDF the user gave stays. `list` shows what is in the
-   library and how much space it takes.
+5. **Keep it.** The PDF stays in the library for the next question, in this session or a later one. Remove one only
+   when the user asks: `pdfread.py remove SLUG` deletes its downloaded PDF and text (a local PDF the user gave stays).
+   Never delete `.pdf-reader/` itself. `list` shows what is in the library and how much space it takes.
 
 ## Rules
 

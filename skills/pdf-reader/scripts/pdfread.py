@@ -404,10 +404,6 @@ def remove(slug: str) -> None:
     shutil.rmtree(doc.folder)
     kept = "" if doc.meta["file"].startswith(str(doc.folder)) else f" (your PDF stays at {doc.meta['file']})"
     print(f"removed {doc.folder}{kept}")
-    # The last PDF gone: remove the library too (with its .gitignore and any .uv-cache).
-    if LIBRARY.name == LIBRARY_NAME and not list(LIBRARY.glob("*/meta.json")):
-        shutil.rmtree(LIBRARY)
-        print(f"removed {LIBRARY} (no PDF left)")
 
 
 def main() -> None:
