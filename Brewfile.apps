@@ -1,0 +1,9 @@
+# Apps this Mac has installed with Homebrew (macOS only). ./install.sh --apps
+# installs them; they're personal, so keep only what a new machine needs.
+
+cask "android-platform-tools" if OS.mac?
+cask "firefox" if OS.mac?
+cask "google-chrome" if OS.mac?
+cask "qbittorrent" if OS.mac?
+cask "slack" if OS.mac?
+cask "visual-studio-code" if OS.mac?

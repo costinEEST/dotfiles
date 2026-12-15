@@ -1,6 +1,24 @@
-# TODO 
+# Set up a machine
 
-- https://github.com/rajrawat37/dotfiles/blob/main/bootstrap.sh
+```sh
+git clone git@github.com:costinEEST/dotfiles.git ~/Desktop/github/dotfiles
+~/Desktop/github/dotfiles/install.sh --dry-run   # what it would do
+~/Desktop/github/dotfiles/install.sh             # link the shell files
+~/Desktop/github/dotfiles/install.sh --brew      # also Homebrew and the Brewfile
+~/Desktop/github/dotfiles/install.sh --apps      # also the apps in Brewfile.apps (macOS)
+```
+
+[`install.sh`](install.sh) links `.zshenv`, `.zprofile`, `.zshrc` and `.zsh/*.zsh` into your home folder, so editing
+them here changes your shell. Run it again whenever you like: links already in place are left alone. A file that is
+already in your home folder and differs from the repo's is renamed to `<name>.bak-<date>`, never overwritten.
+`--brew` installs Homebrew if it is missing, then the command-line tools in [`Brewfile`](Brewfile); `--apps` also
+installs the apps in [`Brewfile.apps`](Brewfile.apps). Both lists are what this Mac has now: trim them for a new one.
+It needs only the bash that comes with macOS. Linking also works on Linux; `--brew` is meant for macOS and untested on Linux
+(the Brewfile's Java cask is skipped elsewhere, and `--apps` is macOS only).
+
+Lines that belong to one machine go in `~/.zshrc.local`, which `.zshrc` loads and the repo doesn't hold. Installers
+(nvm, acme.sh, Kiro) append to `~/.zshrc`, which is a link into the repo, so their lines show up in `git status`: move
+them to `~/.zshrc.local`.
 
 # Scripts
 
