@@ -2,51 +2,52 @@
 # /// script
 # requires-python = ">=3.9"
 # dependencies = [
-#   "pypdf[image]>=6",  # [image] = Pillow, for the images command
+#   "pypdf[image]>=6",  # PDF text; [image] = Pillow, for the images command
 #   "pyobjc-framework-Vision>=10; sys_platform == 'darwin'",  # macOS text recognition, for OCR
+#   "mobi>=0.3",  # MOBI and AZW3 e-books, unpacked to EPUB
 # ]
 # ///
-"""Read long PDFs a page at a time: add, search, show, render, remove.
+"""Read long documents a unit at a time: add, search, show, render, remove.
 
-`add` downloads a PDF (or takes a local one, as a path or a file:// link) into the
-project's .document-reader/ library and turns it into one text file per page, with its table of contents and both page
-numbers. After that, `search`, `toc`, `show` and `list` read the text and need only
-Python. `images` and `render` show a page as pictures. `remove` deletes one PDF's
-folder; the library stays. A .pdf-reader/ library from before the rename is moved here.
+`add` downloads a document (or takes a local one, as a path or a file:// link) into the
+project's .document-reader/ library and turns it into one text file per unit, with its
+table of contents. A unit is a page of a PDF, a slide of a PowerPoint file, or a part
+(about two printed pages) of a document without fixed pages: EPUB, MOBI/AZW3, Word
+(.docx, .doc) and LaTeX (.tex). After that, `search`, `toc`, `show` and `list` read the
+text and need only Python. `images` and `render` show a unit as pictures. `remove`
+deletes one document's folder; the library stays.
 
     uv run --no-project docread.py add https://example.org/paper.pdf
-    uv run --no-project docread.py add ~/Books/manual.pdf --slug manual
-    uv run --no-project docread.py add 'file:///Users/me/My%20Book.pdf'
+    uv run --no-project docread.py add ~/Books/novel.epub --slug novel
+    uv run --no-project docread.py add 'file:///Users/me/My%20Talk.pptx'
     python3 -I docread.py list
     python3 -I docread.py search 'linker script' --doc manual -C 2
     python3 -I docread.py toc --doc manual
-    python3 -I docread.py show manual 114           # text of PDF page 114
-    python3 -I docread.py render manual 114         # PNG of the page (needs poppler's pdftoppm)
-    uv run --no-project docread.py images manual 27 # the pictures page 27 draws
+    python3 -I docread.py show manual 114           # text of unit 114 (PDF page 114)
+    python3 -I docread.py render manual 114         # PNG of a PDF page or slide
+    uv run --no-project docread.py images manual 27 # the pictures unit 27 shows
     python3 -I docread.py remove manual
 
-`add`, `index` and `images` need pypdf: `uv run` reads the header above and fetches it
-into uv's cache (nothing installed). Without uv: `python3 -m pip install pypdf`.
+`add` and `index` read the file: `uv run` reads the header above and fetches what PDF
+and MOBI need into uv's cache (nothing installed). EPUB, Word, PowerPoint and LaTeX need
+only Python; an old .doc needs a converter (textutil, built into macOS, or LibreOffice).
 
-Scanned pages without a text layer are read with OCR (`--ocr auto`, the default): on
+Scanned PDF pages without a text layer are read with OCR (`--ocr auto`, the default): on
 macOS with its built-in text recognition (Vision), elsewhere with Tesseract
 (apt install tesseract-ocr); `--engine tesseract` or `vision` chooses. `--ocr all`
 reads every page with OCR, for a text layer that is wrong; `--lang eng+ron` for other
 languages. Pages are rendered with poppler's pdftoppm.
 
-Page numbers: "p.93 (PDF 114)" = printed page 93, page 114 of the PDF file. Commands
-take the PDF number.
-
-Library: $DOCUMENT_READER_HOME, else .document-reader/ in the project: the closest folder above
-the current one that has .git, or the current folder outside Git. It ignores itself in
-Git (a .gitignore holding `*`), and an agent's sandbox can always write there. One
-folder per PDF: source.pdf (when downloaded), p0001.txt..., toc.md, meta.json, img/, render/.
+Library: $DOCUMENT_READER_HOME, else .document-reader/ in the project: the closest folder
+above the current one that has .git, or the current folder outside Git. It ignores itself
+in Git (a .gitignore holding `*`), and an agent's sandbox can always write there. One
+folder per document: source.* (when downloaded), p0001.txt..., toc.md, meta.json, img/,
+render/. A .pdf-reader/ library from before the rename is moved here.
 """
 
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import json
 import os
 import re
@@ -59,8 +60,23 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `python3 -I` leaves the script's folder out
+
+from readers import detect, die, reader, zip_images
+
 LIBRARY_NAME = ".document-reader"
 OLD_LIBRARY_NAME = ".pdf-reader"  # the library before the skill was renamed
+GITIGNORE = "# Created by document-reader: documents and their text stay out of Git.\n*\n"
+MAX_DOWNLOAD = 500 * 1024 * 1024  # bytes
+EXTENSION = {
+    "pdf": ".pdf",
+    "epub": ".epub",
+    "docx": ".docx",
+    "pptx": ".pptx",
+    "doc": ".doc",
+    "mobi": ".mobi",
+    "tex": ".tex",
+}
 
 
 def project_root(start: Path) -> Path:
@@ -72,7 +88,6 @@ def project_root(start: Path) -> Path:
 
 
 LIBRARY = Path(os.environ.get("DOCUMENT_READER_HOME") or project_root(Path.cwd().resolve()) / LIBRARY_NAME)
-GITIGNORE = "# Created by document-reader: PDFs and their text stay out of Git.\n*\n"
 
 
 def migrate() -> None:
@@ -82,38 +97,18 @@ def migrate() -> None:
         return
     old.rename(LIBRARY)
     (LIBRARY / ".gitignore").write_text(GITIGNORE)
-    for meta_path in LIBRARY.glob("*/meta.json"):  # a downloaded PDF lives in the library
+    for meta_path in LIBRARY.glob("*/meta.json"):  # a downloaded file lives in the library
         meta = json.loads(meta_path.read_text())
         meta["file"] = meta["file"].replace(str(old) + os.sep, str(LIBRARY) + os.sep)
         meta_path.write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     print(f"moved the library {old} -> {LIBRARY} (pdf-reader is now document-reader)", file=sys.stderr)
 
 
-MAX_DOWNLOAD = 500 * 1024 * 1024  # bytes
-INDEX_MARK = re.compile(r"idx_[0-9a-f]{8}")  # index anchors some publishers leave in the text
-
-
-def die(message: str) -> None:
-    sys.exit(f"error: {message}")
-
-
-def need_pypdf(command: str):  # -> module
-    try:
-        import logging
-
-        import pypdf
-
-        logging.getLogger("pypdf").setLevel(logging.ERROR)  # hide "Limiting excessive newlines"
-        return pypdf
-    except ImportError:
-        die(f"{command} needs pypdf. Run it with: uv run --no-project {Path(__file__).name} {command} ...")
-
-
 def slugify(text: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     if len(slug) > 40:  # cut at a word, not inside one
         slug = slug[:41].rsplit("-", 1)[0]
-    return slug or "pdf"
+    return slug or "document"
 
 
 def local_path(source: str) -> Path:
@@ -126,306 +121,74 @@ def local_path(source: str) -> Path:
     return Path(source).expanduser().resolve()
 
 
-# A title that is really a file name or a placeholder, as some PDF writers leave it.
-JUNK_TITLE = re.compile(r"^(untitled|microsoft (word|powerpoint) - .*|.*\.(docx?|pptx?|pdf|indd|tex|dvi|qxd))$", re.I)
-
-
-def pdf_title(pdf: Path) -> str | None:
-    """The title the PDF gives itself, when it is a real one."""
-    pypdf = need_pypdf("add")
-    try:
-        title = str((pypdf.PdfReader(pdf).metadata or {}).get("/Title") or "").strip()
-    except Exception:  # unreadable metadata: fall back to the file name
-        return None
-    title = re.sub(r"\s+", " ", title)
-    if len(re.findall(r"[^\W\d_]", title)) < 3 or JUNK_TITLE.match(title):
-        return None
-    return title
-
-
-# ---------------------------------------------------------------- add, index (need pypdf)
-def download(url: str, dest: Path) -> None:
-    """Stream an http(s) URL to dest, refusing anything that isn't a PDF."""
+# ---------------------------------------------------------------- add, index
+def download(url: str, folder: Path) -> Path:
+    """Stream an http(s) URL into the folder as source.<ext>, refusing what isn't a document."""
     if urllib.parse.urlparse(url).scheme not in ("http", "https"):
         die(f"only http and https URLs can be downloaded: {url}")
     request = urllib.request.Request(url, headers={"User-Agent": "document-reader"})
-    tmp = dest.with_suffix(".part")
+    tmp = folder / ("source" + Path(urllib.parse.urlparse(url).path).suffix.lower()[:6])
+    tmp = tmp.with_name(tmp.name + ".part")
     try:
         with urllib.request.urlopen(request, timeout=60) as response, tmp.open("wb") as out:
             size = 0
-            first = True
             while chunk := response.read(1 << 16):
-                if first and not chunk.lstrip().startswith(b"%PDF"):
-                    die(f"{url} is not a PDF (it starts with {chunk[:20]!r})")
-                first = False
                 size += len(chunk)
                 if size > MAX_DOWNLOAD:
                     die(f"{url} is over {MAX_DOWNLOAD // 2**20} MB")
                 out.write(chunk)
+        fmt = detect(tmp)  # refuses a web page or a format it can't read
     except OSError as e:
         tmp.unlink(missing_ok=True)
         hint = ""
         if "CERTIFICATE_VERIFY_FAILED" in str(e):
             # This Python's certificate list lacks the site's issuer; curl uses the system's.
-            hint = f". Download it with curl instead, then add the file: curl -fL -o file.pdf '{url}'"
+            hint = f". Download it with curl instead, then add the file: curl -fL -o file '{url}'"
         die(f"download failed: {e}{hint}")
     except SystemExit:
         tmp.unlink(missing_ok=True)
         raise
+    dest = folder / f"source{EXTENSION[fmt]}"
     tmp.replace(dest)
     print(f"downloaded {size / 2**20:.1f} MB -> {dest}")
+    return dest
 
 
-def outline(reader, items, labels: list[str], depth: int = 0) -> list[dict]:
-    """The PDF's bookmarks as a flat list: depth, title, PDF page, printed page."""
-    entries = []
-    for item in items:
-        if isinstance(item, list):
-            entries += outline(reader, item, labels, depth + 1)
-            continue
-        try:
-            n = reader.get_destination_page_number(item) + 1
-        except Exception:  # a bookmark pointing nowhere
-            continue
-        if n < 1:
-            continue
-        entries.append({"depth": depth, "title": " ".join(item.title.split()), "pdf": n, "label": labels[n - 1]})
-    return entries
-
-
-def guess_labels(texts: list[str], labels: list[str]) -> list[str]:
-    """No page labels (every label is the PDF number)? Read the printed number from the
-    running header ("3      Chapter title" / "Chapter 1      2") and use the most common
-    PDF-minus-printed offset. Pages before it are "front"."""
-    if any(label != str(i) for i, label in enumerate(labels, 1)):
-        return [label or "front" for label in labels]  # an empty label is an unnumbered page
-    offsets: dict[int, int] = {}
-    for i, text in enumerate(texts, 1):
-        first, second = ([*text.split("\n", 2), "", ""])[:2]
-        # Layout text puts 2+ spaces between number and header, Tesseract one, and macOS text
-        # recognition gives the number a line of its own, before or after; the vote below guards.
-        m = (
-            re.match(r"\s*(\d+)\s+\S", first)
-            or re.search(r"\S\s+(\d+)\s*$", first)
-            or re.fullmatch(r"\s*(\d+)\s*", first)
-            or re.fullmatch(r"\s*(\d+)\s*", second)
-        )
-        if m and 0 < int(m.group(1)) < i:
-            off = i - int(m.group(1))
-            offsets[off] = offsets.get(off, 0) + 1
-    if not offsets:
-        return labels
-    off, count = max(offsets.items(), key=lambda kv: kv[1])
-    if count < max(10, len(texts) // 4):
-        return labels
-    return [str(i - off) if i > off else "front" for i in range(1, len(texts) + 1)]
-
-
-def merge_chapter_numbers(toc: list[dict]) -> list[dict]:
-    """Bookmarks "1" + "A Brief History..." on one page -> "Chapter 1: A Brief History..."."""
-    merged: list[dict] = []
-    for entry in toc:
-        prev = merged[-1] if merged else None
-        if (
-            prev
-            and re.fullmatch(r"\d+", prev["title"])
-            and (prev["pdf"], prev["depth"]) == (entry["pdf"], entry["depth"])
-        ):
-            prev["title"] = f"Chapter {prev['title']}: {entry['title']}"
-            continue
-        merged.append(entry)
-    return merged
-
-
-OCR_INSTALL = {
-    "tesseract": "brew install tesseract (macOS), apt install tesseract-ocr (Debian), "
-    "winget install UB-Mannheim.TesseractOCR",
-    "pdftoppm": "brew install poppler (macOS), apt install poppler-utils (Debian)",
-}
-# Tesseract's language codes, as --lang takes them, in Vision's spelling.
-VISION_LANGS = {
-    "eng": "en-US", "ron": "ro-RO", "fra": "fr-FR", "deu": "de-DE", "ita": "it-IT", "spa": "es-ES",
-    "por": "pt-BR", "nld": "nl-NL", "pol": "pl-PL", "ces": "cs-CZ", "rus": "ru-RU", "ukr": "uk-UA",
-    "swe": "sv-SE", "dan": "da-DK", "nor": "no-NO", "tur": "tr-TR", "jpn": "ja-JP", "kor": "ko-KR",
-    "chi_sim": "zh-Hans", "chi_tra": "zh-Hant", "ara": "ar-SA", "tha": "th-TH", "vie": "vi-VT",
-}  # fmt: skip
-
-
-def clean(text: str) -> str:
-    text = INDEX_MARK.sub("", text)
-    text = "\n".join(line.rstrip() for line in text.splitlines())
-    return re.sub(r"\n{3,}", "\n\n", text).strip()
-
-
-def has_vision() -> bool:
-    if sys.platform != "darwin":
-        return False
-    try:
-        import Vision  # noqa: F401  (pyobjc-framework-Vision, from the header above)
-    except ImportError:
-        return False
-    return True
-
-
-def pick_engine(engine: str) -> str:
-    """auto: macOS's own text recognition on a Mac (as accurate on clean scans, better on poor
-    ones, and nothing printed for a blank page), Tesseract elsewhere."""
-    if engine == "vision" and not has_vision():
-        die("--engine vision needs macOS and pyobjc-framework-Vision: run the script with `uv run`")
-    if engine == "auto":
-        return "vision" if has_vision() else "tesseract"
-    return engine
-
-
-def ocr_page(pdf: Path, n: int, lang: str, engine: str) -> str:
-    """Render PDF page n at 300 dpi and read it with OCR. A blank page, or print showing
-    through the paper, gives no words or made-up ones with a low confidence: it stays empty."""
-    with tempfile.TemporaryDirectory() as tmp:
-        image = Path(tmp) / "page"
-        subprocess.run(
-            ["pdftoppm", "-f", str(n), "-l", str(n), "-r", "300", "-gray", "-png", "-singlefile", str(pdf), str(image)],
-            check=True,
-            capture_output=True,
-        )
-        read = vision_read if engine == "vision" else tesseract_read
-        text, confidence = read(Path(f"{image}.png"), lang)
-    # Confidence 0-100 for each word (Tesseract) or line (Vision): around 25 on show-through,
-    # above 90 on a printed page. A page of fewer than 3 words is a scanner's speck.
-    if len(text.split()) < 3 or not confidence or sum(confidence) / len(confidence) < 60:
-        return ""
-    return clean(text)
-
-
-def tesseract_read(png: Path, lang: str) -> tuple[str, list[float]]:
-    out = png.with_suffix("")
-    subprocess.run(
-        ["tesseract", str(png), str(out), "-l", lang, "--psm", "3", "txt", "tsv"],
-        check=True,
-        capture_output=True,
-        text=True,
-        env={**os.environ, "OMP_THREAD_LIMIT": "1"},  # one thread each; pages run in parallel
-    )
-    rows = [line.split("\t") for line in out.with_suffix(".tsv").read_text().splitlines()[1:]]
-    words = [row for row in rows if len(row) == 12 and row[0] == "5" and row[11].strip() and float(row[10]) >= 0]
-    return out.with_suffix(".txt").read_text(), [float(row[10]) for row in words]
-
-
-def vision_read(png: Path, lang: str) -> tuple[str, list[float]]:
-    import Foundation
-    import Vision
-
-    request = Vision.VNRecognizeTextRequest.alloc().init()
-    request.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
-    request.setUsesLanguageCorrection_(True)
-    codes = [VISION_LANGS.get(code, code) for code in lang.split("+")]
-    if all("-" in code for code in codes):
-        request.setRecognitionLanguages_(codes)
-    else:  # a language Vision has no name for here: let it detect the language
-        request.setAutomaticallyDetectsLanguage_(True)
-    handler = Vision.VNImageRequestHandler.alloc().initWithURL_options_(
-        Foundation.NSURL.fileURLWithPath_(str(png)), None
-    )
-    ok, error = handler.performRequests_error_([request], None)
-    if not ok:
-        raise RuntimeError(f"Vision: {error}")
-    lines = [result.topCandidates_(1)[0] for result in request.results() or []]
-    return "\n".join(line.string() for line in lines), [100 * line.confidence() for line in lines]
-
-
-def ocr_pages(pdf: Path, pages: list[int], lang: str, engine: str) -> dict[int, str]:
-    """OCR the given PDF pages (1-based), several at a time in separate processes, printing progress."""
-    tools = ("pdftoppm",) if engine == "vision" else ("tesseract", "pdftoppm")
-    missing = [tool for tool in tools if not shutil.which(tool)]
-    if missing:
-        print(
-            f"warning: {len(pages)} page(s) have no text; OCR needs "
-            + "; ".join(f"{tool}: {OCR_INSTALL[tool]}" for tool in missing)
-            + ". Then `index --force`.",
-            file=sys.stderr,
-        )
-        return {}
-    name = "macOS text recognition" if engine == "vision" else "Tesseract"
-    print(f"OCR of {len(pages)} page(s) with {name} ({lang})...", file=sys.stderr)
-    found: dict[int, str] = {}
-    workers = max(1, min((os.cpu_count() or 2) - 1, 8 if engine == "vision" else 64))
-    with concurrent.futures.ProcessPoolExecutor(workers) as pool:  # threads don't speed up Vision
-        jobs = {pool.submit(ocr_page, pdf, n, lang, engine): n for n in pages}
-        for done, job in enumerate(concurrent.futures.as_completed(jobs), 1):
-            n = jobs[job]
-            try:
-                found[n] = job.result()
-            except (subprocess.CalledProcessError, RuntimeError) as e:
-                detail = getattr(e, "stderr", None) or str(e)
-                print(f"  PDF page {n}: OCR failed: {detail.strip()[-200:]}", file=sys.stderr)
-            if done % 25 == 0 or done == len(pages):
-                print(f"  {done}/{len(pages)}", file=sys.stderr)
-    return found
-
-
-def index_pdf(
-    pdf: Path,
-    folder: Path,
-    slug: str,
-    title: str,
-    source: str,
-    force: bool,
-    ocr: str = "auto",
-    lang: str = "eng",
-    engine: str = "auto",
-) -> None:
-    pypdf = need_pypdf("index")
+def index_doc(path: Path, folder: Path, slug: str, title: str, source: str, force: bool, options: dict) -> None:
+    fmt = detect(path)
     meta_path = folder / "meta.json"
-    stamp = {"file": str(pdf), "size": pdf.stat().st_size, "mtime": int(pdf.stat().st_mtime), "ocr_mode": ocr}
-    if ocr != "off":
-        engine = pick_engine(engine)
-        stamp["ocr_lang"], stamp["ocr_engine"] = lang, engine
+    stamp: dict = {"file": str(path), "size": path.stat().st_size, "mtime": int(path.stat().st_mtime)}
+    if fmt == "pdf":
+        from readers.ocr import pick_engine
+
+        stamp["ocr_mode"] = options["ocr"]
+        if options["ocr"] != "off":
+            options["engine"] = pick_engine(options["engine"])
+            stamp["ocr_lang"], stamp["ocr_engine"] = options["lang"], options["engine"]
     if not force and meta_path.exists():
         meta = json.loads(meta_path.read_text())
         if all(meta.get(k) == v for k, v in stamp.items()):
-            print(f"{slug}: up to date ({meta['pages']} pages)")
+            print(f"{slug}: up to date ({units_of(meta)} {meta.get('unit', 'page')}s)")
             return
-    reader = pypdf.PdfReader(pdf)
-    texts = []
-    for page in reader.pages:
-        try:
-            text = page.extract_text(extraction_mode="layout")  # keeps code indentation
-        except Exception:  # a broken page shouldn't stop the document
-            text = page.extract_text() or ""
-        texts.append(clean(text))
-    if ocr == "all":
-        wanted = list(range(1, len(texts) + 1))
-    elif ocr == "auto":
-        wanted = [i for i, text in enumerate(texts, 1) if not text]
-    else:
-        wanted = []
-    read = ocr_pages(pdf, wanted, lang, engine) if wanted else {}
-    for n, text in read.items():
-        if text or ocr == "all":
-            texts[n - 1] = text
-    ocr_done = sorted(n for n, text in read.items() if text)
-    labels = guess_labels(texts, list(reader.page_labels))
+    extract = reader(fmt).read(path, folder, options)
+    units = extract.units
+    if not any(unit.text for unit in units):
+        print(f"warning: {slug} has no text at all", file=sys.stderr)
     for old in folder.glob("p*.txt"):
         old.unlink()
-    for i, text in enumerate(texts, 1):
-        (folder / f"p{i:04d}.txt").write_text(f"[p.{labels[i - 1]} (PDF {i})]\n{text}\n")
-    toc = merge_chapter_numbers(outline(reader, reader.outline, labels))
-    meta = {**stamp, "slug": slug, "title": title, "source": source, "pages": len(texts), "ocr": ocr_done, "toc": toc}
+    for i, unit in enumerate(units, 1):
+        (folder / f"p{i:04d}.txt").write_text(f"[{unit.label}]\n{unit.text}\n")
+    toc = [{**t, "label": units[t["n"] - 1].label} for t in extract.toc if 1 <= t["n"] <= len(units)]
+    meta = {**stamp, "format": fmt, "unit": extract.kind, "slug": slug, "title": title, "source": source}
+    meta.update({"units": len(units), **extract.extra, "toc": toc})
     meta_path.write_text(json.dumps(meta, indent=1, ensure_ascii=False))
-    lines = [f"# {title}", "", f"{len(texts)} PDF pages. Printed page (PDF page): title.", ""]
-    lines += [f"{'  ' * t['depth']}- p.{t['label']} (PDF {t['pdf']}): {t['title']}" for t in toc]
+    lines = [f"# {title}", "", f"{len(units)} {extract.kind}s ({fmt}). Unit: title.", ""]
+    lines += [f"{'  ' * t['depth']}- {t['label']}: {t['title']}" for t in toc]
     if not toc:
-        lines.append("(this PDF has no bookmarks)")
+        lines.append("(no table of contents)")
     (folder / "toc.md").write_text("\n".join(lines) + "\n")
-    empty = sum(1 for t in texts if not t)
-    by_ocr = f", {len(ocr_done)} read with OCR" if ocr_done else ""
-    print(f"{slug}: {len(texts)} pages{by_ocr}, {len(toc)} contents entries -> {folder}")
-    if empty > len(texts) // 2:
-        hint = (
-            "check them with `render`"
-            if read
-            else "`render` shows them; `index --force --ocr auto` reads them with OCR"
-        )
-        print(f"warning: {empty} of {len(texts)} pages still have no text: {hint}.", file=sys.stderr)
+    by_ocr = f", {len(extract.extra['ocr'])} read with OCR" if extract.extra.get("ocr") else ""
+    print(f"{slug}: {len(units)} {extract.kind}s{by_ocr}, {len(toc)} contents entries -> {folder}")
 
 
 def make_library() -> None:
@@ -439,19 +202,16 @@ def make_library() -> None:
         die(f"cannot write the library {LIBRARY} ({e.strerror}). Set DOCUMENT_READER_HOME to a folder you can write.")
 
 
-def add(source: str, slug: str | None, title: str | None, ocr: str, lang: str, engine: str) -> None:
+def add(source: str, slug: str | None, title: str | None, options: dict) -> None:
     is_url = re.match(r"https?://", source) is not None
     if is_url:
         name = Path(urllib.parse.unquote(urllib.parse.urlparse(source).path)).stem
     else:
-        pdf = local_path(source)
-        if not pdf.is_file():
-            die(f"no such file: {pdf}")
-        with pdf.open("rb") as f:
-            if b"%PDF" not in f.read(1024):
-                die(f"not a PDF: {pdf}")
-        source = str(pdf)  # the same file by path or by link is the same PDF
-        name = title or pdf_title(pdf) or pdf.stem
+        path = local_path(source)
+        if not path.is_file():
+            die(f"no such file: {path}")
+        source = str(path)  # the same file by path or by link is the same document
+        name = title or reader(detect(path)).title(path) or path.stem
     slug = slugify(slug or name)
     folder = LIBRARY / slug
     meta_path = folder / "meta.json"
@@ -462,55 +222,69 @@ def add(source: str, slug: str | None, title: str | None, ocr: str, lang: str, e
     folder.mkdir(exist_ok=True)
     try:
         if is_url:
-            pdf = folder / "source.pdf"
-            if not pdf.exists():
-                download(source, pdf)
-            name = title or pdf_title(pdf) or name
-        index_pdf(pdf, folder, slug, title or name, source, False, ocr, lang, engine)
+            found = [f for f in folder.glob("source.*") if f.suffix != ".part"]
+            path = found[0] if found else download(source, folder)
+            name = title or reader(detect(path)).title(path) or name
+        index_doc(path, folder, slug, title or name, source, False, options)
     except BaseException:
         if new:  # a failed first add leaves nothing behind
             shutil.rmtree(folder, ignore_errors=True)
         raise
 
 
-def reindex(only: str | None, force: bool, ocr: str | None, lang: str | None, engine: str | None) -> None:
+def reindex(only: str | None, force: bool, options: dict) -> None:
     for doc in documents(only):
-        pdf = Path(doc.meta["file"])
-        if not pdf.exists():
-            print(f"{doc.slug}: the PDF is gone ({pdf}); `remove` it or `add` it again", file=sys.stderr)
+        path = Path(doc.meta["file"])
+        if not path.exists():
+            print(f"{doc.slug}: the file is gone ({path}); `remove` it or `add` it again", file=sys.stderr)
             continue
-        mode = ocr or doc.meta.get("ocr_mode", "auto")
-        index_pdf(
-            pdf,
-            doc.folder,
-            doc.slug,
-            doc.meta["title"],
-            doc.meta["source"],
-            force,
-            mode,
-            lang or doc.meta.get("ocr_lang", "eng"),
-            engine or doc.meta.get("ocr_engine", "auto"),
-        )
+        chosen = {
+            "ocr": options["ocr"] or doc.meta.get("ocr_mode", "auto"),
+            "lang": options["lang"] or doc.meta.get("ocr_lang", "eng"),
+            "engine": options["engine"] or doc.meta.get("ocr_engine", "auto"),
+        }
+        index_doc(path, doc.folder, doc.slug, doc.meta["title"], doc.meta["source"], force, chosen)
 
 
 # ---------------------------------------------------------------- list, search, toc, show (stdlib only)
+def units_of(meta: dict) -> int:
+    return meta["units"] if "units" in meta else meta["pages"]  # "pages": indexed by pdf-reader
+
+
 @dataclass
 class Doc:
     slug: str
     meta: dict
     folder: Path
 
+    def __post_init__(self) -> None:
+        """Read a library entry indexed by pdf-reader as if it were indexed now."""
+        self.meta.setdefault("format", "pdf")
+        self.meta.setdefault("unit", "page")
+        self.meta["units"] = units_of(self.meta)
+        for t in self.meta["toc"]:
+            if "pdf" in t:  # pdf-reader kept the PDF page and the printed one apart
+                t["n"] = t.pop("pdf")
+                t["label"] = f"p.{t['label']} (PDF {t['n']})"
+
+    @property
+    def kind(self) -> str:
+        return self.meta["unit"]
+
     def body(self) -> range:
-        """From printed page 1 up to the index, when the contents say where those are."""
+        """A PDF from printed page 1 up to the index, when the contents say where those are."""
+        units = self.meta["units"]
+        if self.meta["format"] != "pdf":
+            return range(1, units + 1)
         toc = self.meta["toc"]
-        start = next((t["pdf"] for t in toc if t["label"] == "1"), 1)
-        end = next((t["pdf"] for t in toc if t["title"] == "Index" and t["pdf"] > start), self.meta["pages"] + 1)
+        start = next((t["n"] for t in toc if t["label"].startswith("p.1 ")), 1)
+        end = next((t["n"] for t in toc if t["title"] == "Index" and t["n"] > start), units + 1)
         return range(start, end)
 
-    def chapter(self, pdf_page: int) -> str:
+    def chapter(self, n: int) -> str:
         best = ""
         for t in self.meta["toc"]:
-            if t["pdf"] <= pdf_page:
+            if t["n"] <= n:
                 best = t["title"]
         return best
 
@@ -524,17 +298,19 @@ def documents(only: str | None) -> list[Doc]:
         found.append(Doc(meta["slug"], meta, meta_path.parent))
     if not found:
         known = ", ".join(sorted(p.parent.name for p in LIBRARY.glob("*/meta.json"))) or "none"
-        die(f"no PDF {f'called {only} ' if only else ''}in {LIBRARY} (there: {known}). Add one with `add`.")
+        die(f"no document {f'called {only} ' if only else ''}in {LIBRARY} (there: {known}). Add one with `add`.")
     return found
 
 
 def list_docs() -> None:
     if not list(LIBRARY.glob("*/meta.json")):
-        print(f"No PDF in {LIBRARY} yet.")
+        print(f"No document in {LIBRARY} yet.")
         return
     for doc in documents(None):
         size = sum(f.stat().st_size for f in doc.folder.rglob("*") if f.is_file())
-        print(f"{doc.slug:24} {doc.meta['pages']:5} pages  {size / 2**20:7.1f} MB  {doc.meta['source']}")
+        count = f"{doc.meta['units']} {doc.kind}s"
+        gone = "" if Path(doc.meta["file"]).exists() else "  (the file is gone)"
+        print(f"{doc.slug:24} {doc.meta['format']:5} {count:>11}  {size / 2**20:7.1f} MB  {doc.meta['source']}{gone}")
 
 
 END_HYPHEN = re.compile(r"[^\W\d_]-$")
@@ -568,8 +344,8 @@ def search(pattern: str, only: str | None, context: int, limit: int, everything:
     total = 0
     for doc in documents(only):
         hits = 0
-        pages = range(1, doc.meta["pages"] + 1) if everything else doc.body()
-        for n in pages:
+        units = range(1, doc.meta["units"] + 1) if everything else doc.body()
+        for n in units:
             lines = (doc.folder / f"p{n:04d}.txt").read_text().splitlines()
             header, body = lines[0], lines[1:]
             joined = hyphen_joined(body)
@@ -580,7 +356,8 @@ def search(pattern: str, only: str | None, context: int, limit: int, everything:
             total += 1
             if total > limit:
                 continue
-            print(f"\n{doc.slug} {header[1:-1]}  {doc.chapter(n)}")
+            unit = "" if doc.meta["format"] == "pdf" else f" [{n}]"  # a PDF label already has it
+            print(f"\n{doc.slug} {header[1:-1]}{unit}  {doc.chapter(n)}")
             shown: set[int] = set()
             for i in matched:
                 after = 0 if rx.search(body[i]) else 1  # matched across the split: show where it ends
@@ -589,9 +366,9 @@ def search(pattern: str, only: str | None, context: int, limit: int, everything:
                         shown.add(j)
                         print(f"  {'>' if j == i else ' '} {body[j].strip()[:160]}")
         sys.stdout.flush()
-        print(f"\n{doc.slug}: {hits} page(s) match", file=sys.stderr)
+        print(f"\n{doc.slug}: {hits} {doc.kind}(s) match", file=sys.stderr)
     if total > limit:
-        print(f"(showing the first {limit} of {total} pages; narrow the search or raise --max)", file=sys.stderr)
+        print(f"(showing the first {limit} of {total} units; narrow the search or raise --max)", file=sys.stderr)
 
 
 def toc(only: str | None) -> None:
@@ -599,117 +376,140 @@ def toc(only: str | None) -> None:
         print((doc.folder / "toc.md").read_text())
 
 
-def page_range(doc: Doc, first: int, last: int | None) -> range:
+def unit_range(doc: Doc, first: int, last: int | None) -> range:
     last = last or first
-    if not 1 <= first <= last <= doc.meta["pages"]:
-        die(f"{doc.slug} has PDF pages 1-{doc.meta['pages']}")
+    if not 1 <= first <= last <= doc.meta["units"]:
+        die(f"{doc.slug} has {doc.kind}s 1-{doc.meta['units']}")
     if last - first >= 10:
-        die("at most 10 pages at a time: read what the question needs")
+        die("at most 10 units at a time: read what the question needs")
     return range(first, last + 1)
 
 
 def show(slug: str, first: int, last: int | None) -> None:
     doc = documents(slug)[0]
-    for n in page_range(doc, first, last):
+    for n in unit_range(doc, first, last):
         print((doc.folder / f"p{n:04d}.txt").read_text())
 
 
-# ---------------------------------------------------------------- pages as pictures
+# ---------------------------------------------------------------- units as pictures
 def render(slug: str, first: int, last: int | None, dpi: int) -> None:
-    """Whole pages as PNG files, as printed: layout, figures, diagrams drawn with lines."""
+    """PDF pages, or slides through LibreOffice, as PNG files: layout, figures, diagrams."""
+    from readers.pdf import render as render_pdf
+
     doc = documents(slug)[0]
-    pages = page_range(doc, first, last)
-    tool = shutil.which("pdftoppm")
-    if not tool:
-        die("render needs poppler's pdftoppm (macOS: brew install poppler; Debian: apt install poppler-utils)")
+    units = unit_range(doc, first, last)
+    if doc.meta["format"] not in ("pdf", "pptx"):
+        die(
+            f"render shows PDF pages and slides; a {doc.meta['format']} part has no fixed layout. `images` saves its pictures."
+        )
     out = doc.folder / "render"
     out.mkdir(exist_ok=True)
-    for n in pages:
-        prefix = out / f"p{n:04d}"
-        cmd = [tool, "-f", str(n), "-l", str(n), "-png", "-r", str(dpi), "-singlefile", doc.meta["file"], str(prefix)]
-        subprocess.run(cmd, check=True)
-        print(f"{prefix}.png")
+    pdf = Path(doc.meta["file"])
+    render_pdf(slides_pdf(pdf, out) if doc.meta["format"] == "pptx" else pdf, units, out, dpi)
 
 
-def images(slug: str, pdf_page: int) -> None:
-    """The pictures embedded in one page (figures, screenshots). Text, code included, is `show`."""
-    pypdf = need_pypdf("images")
-    from pypdf.generic import ContentStream
+def slides_pdf(pptx: Path, out: Path) -> Path:
+    """The slides as a PDF, made once by LibreOffice, so they render like PDF pages."""
+    pdf = out / "slides.pdf"
+    if pdf.exists() and pdf.stat().st_mtime >= pptx.stat().st_mtime:
+        return pdf
+    office = shutil.which("soffice") or shutil.which("libreoffice")
+    app = Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")
+    if not office and app.exists():
+        office = str(app)
+    if not office:
+        die(
+            "render of slides needs LibreOffice (macOS: brew install --cask libreoffice; Debian: apt install "
+            "libreoffice-impress). Without it, `show` has the slide's text and notes, `images` its pictures."
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        cmd = [office, "--headless", "--convert-to", "pdf", "--outdir", tmp, str(pptx)]
+        subprocess.run(cmd, check=True, capture_output=True)
+        shutil.move(str(next(Path(tmp).glob("*.pdf"))), pdf)
+    return pdf
 
+
+def images(slug: str, n: int) -> None:
+    """The pictures embedded in one unit (figures, screenshots). Text, code included, is `show`."""
     doc = documents(slug)[0]
-    reader = pypdf.PdfReader(doc.meta["file"])
-    if not 1 <= pdf_page <= len(reader.pages):
-        die(f"{slug} has PDF pages 1-{len(reader.pages)}")
-    page = reader.pages[pdf_page - 1]
-    # Pages share one pool of pictures; keep only those this page draws (the "Do" operator).
-    drawn = {str(op[0][0]) for op in ContentStream(page.get_contents(), reader).operations if op[1] == b"Do"}
+    unit_range(doc, n, None)
     out = doc.folder / "img"
     out.mkdir(exist_ok=True)
-    keys = [key for key in page.images.keys() if isinstance(key, str) and key in drawn]  # noqa: SIM118
-    for k, key in enumerate(keys, 1):
-        img = page.images[key]
-        path = out / f"p{pdf_page:04d}-{k}{Path(img.name).suffix or '.png'}"
-        path.write_bytes(img.data)
+    if doc.meta["format"] == "pdf":
+        from readers.pdf import images as pdf_images
+
+        saved = pdf_images(Path(doc.meta["file"]), n, out)
+    elif doc.meta["format"] == "tex":
+        saved = []
+    else:  # the zip the pictures are in: the file itself, or the EPUB/DOCX it was converted to
+        archive = doc.folder / doc.meta["converted"] if "converted" in doc.meta else Path(doc.meta["file"])
+        saved = zip_images(archive, (doc.folder / f"p{n:04d}.txt").read_text(), out, n)
+    for path in saved:
         print(path)
-    if not keys:
-        print(f"PDF page {pdf_page} has no embedded pictures. A diagram drawn with lines needs `render`.")
+    if not saved:
+        hint = {
+            "pdf": " A diagram drawn with lines needs `render`.",
+            "tex": " LaTeX names its figure files in \\includegraphics.",
+        }
+        print(f"{doc.kind} {n} has no embedded pictures.{hint.get(doc.meta['format'], '')}")
 
 
 def remove(slug: str) -> None:
-    """Delete a PDF's folder: its text, pictures and, when downloaded, the PDF. A local PDF stays."""
+    """Delete a document's folder: its text, pictures and, when downloaded, the file. A local file stays."""
     doc = documents(slug)[0]
     shutil.rmtree(doc.folder)
-    kept = "" if doc.meta["file"].startswith(str(doc.folder)) else f" (your PDF stays at {doc.meta['file']})"
+    kept = "" if doc.meta["file"].startswith(str(doc.folder)) else f" (your file stays at {doc.meta['file']})"
     print(f"removed {doc.folder}{kept}")
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("add", help="download or take a PDF and index it (needs pypdf)")
-    a.add_argument("source", help="an http(s) URL, a local .pdf file or a file:// link to one")
-    a.add_argument("--slug", help="short name for the commands (default: from the file name)")
+    a = sub.add_parser("add", help="download or take a document and index it")
+    a.add_argument("source", help="an http(s) URL, a local file or a file:// link to one")
+    a.add_argument("--slug", help="short name for the commands (default: from the title)")
     a.add_argument("--title", help="title shown in the contents")
-    ocr_help = "OCR: auto = pages without text (default), all = every page, off"
+    ocr_help = "OCR of scanned PDF pages: auto = pages without text (default), all = every page, off"
     engine_help = "OCR engine: auto = macOS text recognition on a Mac, else Tesseract"
     a.add_argument("--ocr", choices=("auto", "all", "off"), default="auto", help=ocr_help)
     a.add_argument("--lang", default="eng", help="OCR languages, e.g. eng+ron (default eng)")
     a.add_argument("--engine", choices=("auto", "vision", "tesseract"), default="auto", help=engine_help)
-    i = sub.add_parser("index", help="index again after the PDF changed (needs pypdf)")
-    i.add_argument("--doc", help="only this PDF (slug)")
-    i.add_argument("--force", action="store_true", help="even if the PDF didn't change")
+    i = sub.add_parser("index", help="index again after the file changed")
+    i.add_argument("--doc", help="only this document (slug)")
+    i.add_argument("--force", action="store_true", help="even if the file didn't change")
     i.add_argument("--ocr", choices=("auto", "all", "off"), help=ocr_help + "; default: as when added")
     i.add_argument("--lang", help="OCR languages (default: as when added)")
     i.add_argument("--engine", choices=("auto", "vision", "tesseract"), help=engine_help + "; default: as when added")
-    sub.add_parser("list", help="the PDFs in the library")
-    s = sub.add_parser("search", help="regex search, case-insensitive, with page numbers")
+    sub.add_parser("list", help="the documents in the library")
+    s = sub.add_parser("search", help="regex search, case-insensitive, with unit numbers")
     s.add_argument("pattern")
-    s.add_argument("--doc", help="only this PDF (slug)")
+    s.add_argument("--doc", help="only this document (slug)")
     s.add_argument("-C", "--context", type=int, default=0, help="lines of context around a match")
-    s.add_argument("--max", type=int, default=25, help="most pages to print (default 25)")
-    s.add_argument("--all", action="store_true", help="also search contents, preface and index pages")
-    t = sub.add_parser("toc", help="table of contents with page numbers")
-    t.add_argument("--doc", help="only this PDF (slug)")
-    for name, helptext in (("show", "print the text of PDF pages"), ("render", "save PDF pages as PNG")):
+    s.add_argument("--max", type=int, default=25, help="most units to print (default 25)")
+    s.add_argument("--all", action="store_true", help="in a PDF, also the front matter and the index")
+    t = sub.add_parser("toc", help="table of contents with unit numbers")
+    t.add_argument("--doc", help="only this document (slug)")
+    for name, helptext in (("show", "print the text of units"), ("render", "save PDF pages or slides as PNG")):
         c = sub.add_parser(name, help=helptext)
         c.add_argument("doc")
-        c.add_argument("pdf_page", type=int)
-        c.add_argument("--to", type=int, help="last PDF page (at most 10 pages)")
+        c.add_argument("unit", type=int, help="unit number: the PDF page, the slide, the part")
+        c.add_argument("--to", type=int, help="last unit (at most 10)")
         if name == "render":
             c.add_argument("--dpi", type=int, default=110, help="resolution (default 110)")
-    im = sub.add_parser("images", help="save the pictures one PDF page draws (needs pypdf)")
+    im = sub.add_parser("images", help="save the pictures one unit shows")
     im.add_argument("doc")
-    im.add_argument("pdf_page", type=int)
-    r = sub.add_parser("remove", help="delete a PDF's folder from the library")
+    im.add_argument("unit", type=int)
+    r = sub.add_parser("remove", help="delete a document's folder from the library")
     r.add_argument("doc")
     args = p.parse_args()
 
     migrate()
-
-    if args.cmd == "add":
-        add(args.source, args.slug, args.title, args.ocr, args.lang, args.engine)
-    elif args.cmd == "index":
-        reindex(args.doc, args.force, args.ocr, args.lang, args.engine)
+    if args.cmd in ("add", "index"):
+        options = {"ocr": args.ocr, "lang": args.lang, "engine": args.engine}
+        if args.cmd == "add":
+            add(args.source, args.slug, args.title, options)
+        else:
+            reindex(args.doc, args.force, options)
     elif args.cmd == "list":
         list_docs()
     elif args.cmd == "search":
@@ -717,11 +517,11 @@ def main() -> None:
     elif args.cmd == "toc":
         toc(args.doc)
     elif args.cmd == "show":
-        show(args.doc, args.pdf_page, args.to)
+        show(args.doc, args.unit, args.to)
     elif args.cmd == "render":
-        render(args.doc, args.pdf_page, args.to, args.dpi)
+        render(args.doc, args.unit, args.to, args.dpi)
     elif args.cmd == "images":
-        images(args.doc, args.pdf_page)
+        images(args.doc, args.unit)
     else:
         remove(args.doc)
 

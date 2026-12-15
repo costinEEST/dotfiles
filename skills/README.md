@@ -2,7 +2,7 @@
 
 | Skill | What it does |
 |---|---|
-| [`document-reader`](document-reader/SKILL.md) | Reads long PDFs a page at a time: download or take a PDF, index one text file per page, search, show pages with printed and PDF page numbers, render a page as an image, keep it for later questions. Script: [`document-reader/scripts/docread.py`](document-reader/scripts/docread.py). |
+| [`document-reader`](document-reader/SKILL.md) | Reads long documents a part at a time: PDF (scans too, with OCR), EPUB, MOBI/AZW3, Word (.docx, .doc), PowerPoint (.pptx) and LaTeX. Downloads or takes a file, indexes one text file per page, slide or part, searches, shows text with the numbers to cite, renders a page or slide as an image, saves the pictures, keeps it for later questions. Script: [`document-reader/scripts/docread.py`](document-reader/scripts/docread.py), one reader per format in [`readers/`](document-reader/scripts/readers/). Was `pdf-reader`. |
 
 - [Install a skill for every agent](#install-a-skill-for-every-agent)
 - [Writing a skill: Jev to design, Osmani to audit](#writing-a-skill-jev-to-design-osmani-to-audit)
@@ -20,12 +20,17 @@ for agent in codex claude kiro; do python3 scripts/convert-skill.py skills/docum
 After a change to a skill, Codex and Claude Code see it at once through the link. Kiro's copy is a real file: run the
 Kiro line again with `--force` to replace it.
 
-`document-reader` keeps its PDFs and their text in `.document-reader/` at the project root (a `.pdf-reader/` library from before the rename is moved there) (or `$DOCUMENT_READER_HOME`): the one
-place an agent's sandbox can always write, such as Codex's. The folder ignores itself in Git (its `.gitignore` holds
-`*`), and stays: PDFs are kept for later questions until you ask to remove one. Each project indexes its own copy of a PDF. If the project is in a
-synced folder (iCloud Desktop, Dropbox), the text is synced with it. It needs `uv` (or `python3 -m pip install pypdf`) to add a PDF, poppler's `pdftoppm` to render pages
-(macOS: `brew install poppler`). Scanned pages without a text layer are read with macOS's built-in text recognition
-on a Mac (uv fetches `pyobjc-framework-Vision`), and with Tesseract elsewhere (`apt install tesseract-ocr`).
+`document-reader` keeps its documents and their text in `.document-reader/` at the project root (or
+`$DOCUMENT_READER_HOME`): the one place an agent's sandbox can always write, such as Codex's. The folder ignores itself
+in Git (its `.gitignore` holds `*`), and stays: documents are kept for later questions until you ask to remove one.
+Each project indexes its own copy. If the project is in a synced folder (iCloud Desktop, Dropbox), the text is synced
+with it. A `.pdf-reader/` library from before the rename is moved there on the first run.
+
+EPUB, Word, PowerPoint and LaTeX need only Python. PDF and MOBI/AZW3 need `uv` (or
+`python3 -m pip install pypdf mobi`). Rendering pages needs poppler's `pdftoppm` (macOS: `brew install poppler`), and
+rendering slides LibreOffice too. Scanned PDF pages without a text layer are read with macOS's built-in text
+recognition on a Mac (uv fetches `pyobjc-framework-Vision`), and with Tesseract elsewhere (`apt install
+tesseract-ocr`). An old `.doc` is converted with macOS's `textutil`, else LibreOffice or antiword.
 
 ## Writing a skill: Jev to design, Osmani to audit
 

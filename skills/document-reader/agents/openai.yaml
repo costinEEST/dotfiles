@@ -1,5 +1,5 @@
 # Codex reads this file; other agents ignore it.
 interface:
-  display_name: "PDF Reader"
-  short_description: "Search and cite long PDFs a page at a time"
-  default_prompt: "Use $document-reader to answer from this PDF."
+  display_name: "Document Reader"
+  short_description: "Search and cite long PDFs, e-books, Word, slides and LaTeX"
+  default_prompt: "Use $document-reader to answer from this document."
