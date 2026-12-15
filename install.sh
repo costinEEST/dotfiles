@@ -5,8 +5,9 @@
 #   ./install.sh --dry-run   say what it would do, change nothing
 #   ./install.sh --brew      also install Homebrew if missing, then the Brewfile
 #   ./install.sh --apps      also the apps in Brewfile.apps (macOS; implies --brew)
-#   ./install.sh --skills    also install or update this repo's skills and the
-#                            sync-skills rule for Codex, Claude Code and Kiro
+#   ./install.sh --skills    also install or update this repo's skills for Codex,
+#                            Claude Code and Kiro, the sync-skills rule for Codex
+#                            and Kiro, and its SessionStart hook for Claude Code
 #
 # A file already in your home folder is never overwritten: if it differs from the
 # repo's, it is renamed to <name>.bak-<date> first. Works with macOS's bash 3.2.
@@ -23,7 +24,7 @@ for arg in "$@"; do
     --apps) brew=1 apps=1 ;;
     --skills) skills=1 ;;
     -h | --help)
-      sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -153,7 +154,12 @@ if [ "$skills" = 1 ]; then
   # Kiro ignores linked skills and gets copies; --force replaces the copies an earlier run made.
   # The rule's command reads --target <target>. Each agent's copy gets its own name filled
   # in, and loses the line that says to replace it, so the command runs as written.
-  tmp="$(mktemp -d)"
+  # A fixed folder: the rule's block records the file it came from, and a new random name
+  # each run would make every run rewrite the block.
+  tmp="${TMPDIR:-/tmp}"
+  tmp="${tmp%/}/dotfiles-install-rule"
+  rm -rf "$tmp"
+  mkdir -p "$tmp"
   [ "$dry" = 1 ] && trap 'rm -rf "$tmp"' EXIT
   for agent in codex claude kiro; do
     mkdir "$tmp/$agent"
@@ -163,7 +169,14 @@ if [ "$skills" = 1 ]; then
     [ "$agent" = kiro ] && force=(--force)
     echo "skills   for $agent"
     "${convert[@]}" --target "$agent" ${force[@]+"${force[@]}"} "${skill_dirs[@]}"
-    "${convert[@]}" --target "$agent" ${force[@]+"${force[@]}"} --as rule "$tmp/$agent/sync-skills-rule.md"
+    if [ "$agent" = claude ]; then
+      # Claude Code runs the same sync as a SessionStart hook, so it needs no rule.
+      dry_flag=()
+      [ "$dry" = 1 ] && dry_flag=(--dry-run)
+      python3 "$repo/scripts/sync-skills-hook.py" install ${dry_flag[@]+"${dry_flag[@]}"}
+    else
+      "${convert[@]}" --target "$agent" ${force[@]+"${force[@]}"} --as rule "$tmp/$agent/sync-skills-rule.md"
+    fi
   done
 fi
 

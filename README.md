@@ -35,8 +35,8 @@ git pull
 ./install.sh --skills
 ```
 
-This one command brings Codex, Claude Code and Kiro up to date with the skills in [`skills/`](skills/README.md) and
-with the [sync-skills rule](scripts/sync-skills-rule.md):
+This one command brings Codex, Claude Code and Kiro up to date with the skills in [`skills/`](skills/README.md), and
+installs what converts a project's skills for each agent (see below):
 
 - **Codex and Claude Code** get links to the skill folders in the clone, so `git pull` alone updates them. The command
   is needed only for a new skill.
@@ -45,8 +45,10 @@ with the [sync-skills rule](scripts/sync-skills-rule.md):
 - A skill deleted from `skills/` stays installed; remove it from `~/.agents/skills`, `~/.claude/skills` and
   `~/.kiro/skills` yourself.
 
-Skills of a project, in its own `.agents/skills`, `.claude/skills` or `.kiro/skills` folder, are converted by the
-agents themselves once the rule is installed: see
+Skills of a project, in its own `.agents/skills`, `.claude/skills` or `.kiro/skills` folder, are converted when a
+session starts. Codex and Kiro get the [sync-skills rule](scripts/sync-skills-rule.md), which tells the agent to run
+the conversion. Claude Code gets a `SessionStart` hook in `~/.claude/settings.json`, which runs it without the model:
+no instructions in every session's context, and no download. See
 [Make agents convert skills on their own](scripts/convert-skill.md#make-agents-convert-skills-on-their-own).
 
 ## `install.sh` options
@@ -57,7 +59,7 @@ agents themselves once the rule is installed: see
 | `--dry-run` | Says what it would do and changes nothing. Combines with the others. |
 | `--brew` | Also installs Homebrew if it is missing, then the command-line tools in [`Brewfile`](Brewfile). |
 | `--apps` | Also the apps in [`Brewfile.apps`](Brewfile.apps). macOS only; implies `--brew`. |
-| `--skills` | Also installs or updates the skills and the sync-skills rule for Codex, Claude Code and Kiro (see [Update](#update)). Needs Python 3.9+. |
+| `--skills` | Also installs or updates the skills for Codex, Claude Code and Kiro, the sync-skills rule for Codex and Kiro, and its `SessionStart` hook for Claude Code (see [Update](#update)). Needs Python 3.9+. |
 | `--help` | Lists the options. |
 
 Running it again is safe: links already in place are left alone. A file in your home folder that differs from the
@@ -86,7 +88,8 @@ show up in `git status`: move them to `~/.zshrc.local`.
 | [`install.sh`](install.sh) | The installer above. |
 | [`skills/`](skills/README.md) | Skills for every agent: `document-reader` and `leftover-cleaner`. |
 | [`scripts/convert-skill.py`](scripts/convert-skill.py) | Makes one agent's skills and rules available to another. Python 3.9+, no dependencies. |
-| [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The rule that makes each agent run `convert-skill.py --sync` once per session. |
+| [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The rule that makes Codex and Kiro run `convert-skill.py --sync` once per session. |
+| [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py) | The same for Claude Code, as a `SessionStart` hook. Python 3.9+, no dependencies. |
 | [`ruff.toml`](ruff.toml) | Lint settings for the Python scripts. |
 
 ## Skills for coding agents
@@ -97,7 +100,7 @@ show up in `git status`: move them to `~/.zshrc.local`.
 | [`skills/document-reader/SKILL.md`](skills/document-reader/SKILL.md) | Reading long PDFs, e-books, Word, PowerPoint and LaTeX files a part at a time. |
 | [`skills/leftover-cleaner/SKILL.md`](skills/leftover-cleaner/SKILL.md) | Freeing disk space from `node_modules`, build folders, caches and containers; its commands and tests. |
 | [`scripts/convert-skill.md`](scripts/convert-skill.md) | Every option of `convert-skill.py`: converting a project, running it from GitHub without a clone, what to commit. |
-| [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The command each agent runs, Windows included. |
+| [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The command Codex and Kiro run, Windows included. |
 
 ## Checks before a commit
 

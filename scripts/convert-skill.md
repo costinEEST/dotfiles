@@ -228,7 +228,9 @@ Code 2.1.316, checked 2026-11-01).
 
 ## Make agents convert skills on their own
 
-Goal: when you open a project in Codex, Claude Code or Kiro and it contains skills written for one of the others, the agent runs `convert-skill.py --sync` once and the skills become available.
+Goal: when you open a project in Codex, Claude Code or Kiro and it contains skills written for one of the others, `convert-skill.py --sync` runs once and the skills become available.
+
+From a checkout of this repository, `./install.sh --skills` sets this up for all three agents: the rule below for Codex and Kiro, and [a hook for Claude Code](#claude-code-a-hook-instead-of-the-rule). See [Update](../README.md#update).
 
 The instruction is a short Markdown rule, [`sync-skills-rule.md`](sync-skills-rule.md). It is the same for all agents; each agent picks its own `--target`. Put it in the agent's **user-level** instruction file, so it applies to every project:
 
@@ -242,7 +244,7 @@ The instruction is a short Markdown rule, [`sync-skills-rule.md`](sync-skills-ru
 
 `convert-skill.py` can install the rule itself. It writes to the right place for each agent and operating system and adds the Kiro front matter. For Codex and Claude Code it replaces its own block in `AGENTS.md`/`CLAUDE.md` when you run it again. For Kiro the rule is a whole file, so after the rule changes, a re-run reports `conflict` and you need to add `--force` to replace it.
 
-From a checkout of this repository, `./install.sh --skills` does this for all three agents, `--force` for Kiro included, along with the skills in [`skills/`](../skills/README.md). It also fills each agent's name into the rule's command, so the command runs as written. See [Update](../README.md#update).
+`./install.sh --skills` does this for Codex and Kiro, `--force` for Kiro included, and fills each agent's name into the rule's command, so the command runs as written.
 
 Without a checkout of this repository (repeat with `claude` and `kiro`), the command keeps its `<target>` placeholder and the agent fills it in:
 
@@ -251,10 +253,21 @@ curl -fsSL https://raw.githubusercontent.com/costinEEST/dotfiles/main/scripts/co
   | python3 - https://raw.githubusercontent.com/costinEEST/dotfiles/main/scripts/sync-skills-rule.md --as rule --global --target codex
 ```
 
+### Claude Code: a hook instead of the rule
+
+For Claude Code, `./install.sh --skills` adds a `SessionStart` hook to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`) and removes the rule's block from `CLAUDE.md`. The hook runs [`sync-skills-hook.py`](sync-skills-hook.py) from the clone when a session starts. It does what the rule asks the model to do, with these differences:
+
+- Claude Code runs it, so it always happens, and no rule sits in the context of every session.
+- It runs the clone's `convert-skill.py`: no download, no approval prompt.
+- It says nothing unless a skill was added or refreshed, or the command failed. Then Claude Code shows you the lines, and the model gets them too. A skill that `differs` is named only along with other news, as the rule does.
+- It skips the home folder, which holds the user-level skill folders, not a project's.
+
+`/hooks`, in Claude Code in a terminal, lists it. The hook names the clone's full path: after moving the clone, run `./install.sh --skills` again. Without a checkout, install the rule for Claude Code as shown above.
+
 ### Check that the rule is active
 
 - **Kiro:** the Kiro panel lists `sync-skills-rule` under **Agent Steering** as a global (user-level) steering file. You can also ask the agent which steering rules are loaded.
-- **Claude Code:** `/memory` lists the memory files it loaded; `~/.claude/CLAUDE.md` should be one of them.
+- **Claude Code** (rule installed without the hook): `/memory` lists the memory files it loaded; `~/.claude/CLAUDE.md` should be one of them.
 - **Codex:** ask the agent what its `~/.codex/AGENTS.md` tells it to do about skills.
 
 To see the rule act, open a project that has skills for another agent only and send any message. The agent runs the command and tells you which skills it added.
@@ -273,4 +286,4 @@ To see the output yourself, run the command for your agent in a terminal from th
 
 ### Security
 
-The rule makes the agent run a script downloaded from this repository every session. Anyone who can change `main` can change what runs. To limit that, replace `main` in the URLs of the rule with a commit hash, or save `convert-skill.py` on the machine and change the command to `python3 <path>/convert-skill.py --sync --target <agent>`. For a private repository `curl` cannot download the script; use the local copy or `gh api` as shown above.
+The rule makes the agent run a script downloaded from this repository whenever a project needs a skill converted or refreshed. Anyone who can change `main` can change what runs. To limit that, replace `main` in the URLs of the rule with a commit hash, or save `convert-skill.py` on the machine and change the command to `python3 <path>/convert-skill.py --sync --target <agent>`. For a private repository `curl` cannot download the script; use the local copy or `gh api` as shown above. The Claude Code hook runs the clone's copy, so it changes only when you `git pull`.
