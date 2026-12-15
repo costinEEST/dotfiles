@@ -22,30 +22,18 @@ Once at the start of a session, from the project root (the folder that contains 
 
 ## Command
 
+Replace `<target>` with your own agent: `codex` (Codex), `claude` (Claude Code) or `kiro` (Kiro).
+
 `pipefail` makes the command fail when the download fails. Without it, `python3 -` would run an empty script and report success.
 
-Codex:
-
 ```sh
-bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/costinEEST/dotfiles/main/scripts/convert-skill.py | python3 - --sync --target codex'
+bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/costinEEST/dotfiles/main/scripts/convert-skill.py | python3 - --sync --target <target>'
 ```
 
-Claude Code:
-
-```sh
-bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/costinEEST/dotfiles/main/scripts/convert-skill.py | python3 - --sync --target claude'
-```
-
-Kiro:
-
-```sh
-bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/costinEEST/dotfiles/main/scripts/convert-skill.py | python3 - --sync --target kiro'
-```
-
-On Windows (PowerShell), download the script first and run it only if the download worked. Use your own agent as the target:
+On Windows (PowerShell), download the script first and run it only if the download worked:
 
 ```powershell
-$f = "$env:TEMP\convert-skill.py"; curl.exe -fsSL -o $f https://raw.githubusercontent.com/costinEEST/dotfiles/main/scripts/convert-skill.py; if ($?) { python $f --sync --target codex }
+$f = "$env:TEMP\convert-skill.py"; curl.exe -fsSL -o $f https://raw.githubusercontent.com/costinEEST/dotfiles/main/scripts/convert-skill.py; if ($?) { python $f --sync --target <target> }
 ```
 
 If the script is saved on this machine, run `python3 <path>/convert-skill.py --sync --target <your agent>` instead of downloading it.

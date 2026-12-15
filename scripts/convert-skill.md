@@ -242,9 +242,9 @@ The instruction is a short Markdown rule, [`sync-skills-rule.md`](sync-skills-ru
 
 `convert-skill.py` can install the rule itself. It writes to the right place for each agent and operating system and adds the Kiro front matter. For Codex and Claude Code it replaces its own block in `AGENTS.md`/`CLAUDE.md` when you run it again. For Kiro the rule is a whole file, so after the rule changes, a re-run reports `conflict` and you need to add `--force` to replace it.
 
-From a checkout of this repository, `./install.sh --skills` does this for all three agents, `--force` for Kiro included, along with the skills in [`skills/`](../skills/README.md). See [Update](../README.md#update).
+From a checkout of this repository, `./install.sh --skills` does this for all three agents, `--force` for Kiro included, along with the skills in [`skills/`](../skills/README.md). It also fills each agent's name into the rule's command, so the command runs as written. See [Update](../README.md#update).
 
-Without a checkout of this repository (repeat with `claude` and `kiro`):
+Without a checkout of this repository (repeat with `claude` and `kiro`), the command keeps its `<target>` placeholder and the agent fills it in:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/costinEEST/dotfiles/main/scripts/convert-skill.py \
@@ -261,11 +261,9 @@ To see the rule act, open a project that has skills for another agent only and s
 
 ### What the rule makes the agent do
 
-1. At the start of a session, look in the project for the skills folders of the other two agents (`.agents/skills`, `.claude/skills`, `.kiro/skills`). If there are none, do nothing.
-2. Skip the command when the agent already has every skill of the other agents and none of its own skill folders is a generated copy (listed in the managed block of `.git/info/exclude`; a listed symlink does not count). This needs no download and no approval. Example: Codex in a project whose original skills are in `.agents/skills` and whose `.claude`/`.kiro` copies were generated from them. Kiro still runs the command in that project, because its copies may need a refresh; so does Claude Code where an older version of the script gave it copies instead of links.
-3. Otherwise run `bash -o pipefail -c 'curl -fsSL .../convert-skill.py | python3 - --sync --target <itself>'` from the project root.
-4. Report which skills were added. If a skill `differs`, tell the user and do not overwrite it.
-5. Never use `--force`, `--global` or `--dest`, and never edit converted files by hand. Do not commit them: they are listed in `.git/info/exclude`, so only the original skill folder is committed.
+The steps are in the rule itself, [`sync-skills-rule.md`](sync-skills-rule.md): when to run the command, the command, how to read its output, and what never to do.
+
+The rule skips the command, with no download and no approval, when the agent already has every skill and none of its own is a generated copy. Example: Codex in a project whose original skills are in `.agents/skills` and whose `.claude`/`.kiro` copies were generated from them. Kiro still runs the command in that project, because its copies may need a refresh; so does Claude Code where an older version of the script gave it copies instead of links.
 
 ### Where you see a failure
 

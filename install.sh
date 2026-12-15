@@ -56,7 +56,7 @@ else
     echo "If none is, a stopped run left $lock behind: remove it and try again." >&2
     exit 1
   fi
-  trap 'rmdir "$lock"' EXIT
+  trap 'rmdir "$lock"; [ -z "${tmp:-}" ] || rm -rf "$tmp"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
 fi
@@ -151,12 +151,19 @@ if [ "$skills" = 1 ]; then
   done
   # Codex and Claude Code get links to the folders here, so later edits need no re-run.
   # Kiro ignores linked skills and gets copies; --force replaces the copies an earlier run made.
+  # The rule's command reads --target <target>. Each agent's copy gets its own name filled
+  # in, and loses the line that says to replace it, so the command runs as written.
+  tmp="$(mktemp -d)"
+  [ "$dry" = 1 ] && trap 'rm -rf "$tmp"' EXIT
   for agent in codex claude kiro; do
+    mkdir "$tmp/$agent"
+    sed -e '/^Replace `<target>`/{N;d;}' -e "s/<target>/$agent/g" "$repo/scripts/sync-skills-rule.md" \
+      >"$tmp/$agent/sync-skills-rule.md"
     force=()
     [ "$agent" = kiro ] && force=(--force)
     echo "skills   for $agent"
     "${convert[@]}" --target "$agent" ${force[@]+"${force[@]}"} "${skill_dirs[@]}"
-    "${convert[@]}" --target "$agent" ${force[@]+"${force[@]}"} --as rule "$repo/scripts/sync-skills-rule.md"
+    "${convert[@]}" --target "$agent" ${force[@]+"${force[@]}"} --as rule "$tmp/$agent/sync-skills-rule.md"
   done
 fi
 

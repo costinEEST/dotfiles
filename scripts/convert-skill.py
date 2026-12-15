@@ -1787,8 +1787,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--symlinks",
         choices=("auto", "always", "never"),
         default="auto",
-        help="link to a local skill folder instead of copying it. auto = only for agents that "
-        "follow symlinks (Codex). Kiro ignores symlinked skills, so it always gets real files",
+        help="link to a local skill folder instead of copying it. auto = link for Codex and Claude Code, "
+        "which follow symlinked skill folders, and copy for Kiro, which ignores them",
     )
     p.add_argument(
         "-f",
