@@ -44,6 +44,7 @@ SKILL.md was loaded from. Run it by that full path, from any folder, with `pytho
   folders (Desktop, Documents, Library...), the folders chosen for the scan themselves, anything outside them (the
   shared caches in their fixed places are the exception), symbolic links, `.git`, app bundles, and anything that
   changed since the scan (a folder above it became a link, or the file that marked it, such as `Cargo.toml`, is gone).
+  The scan doesn't enter another disk or a bind mount, and Delete permanently refuses a folder that is or holds one.
 - **How things are removed:** files and folders go to the Trash (Recycle Bin on Windows) unless the user chooses
   Delete permanently, which needs a second tick. Caches with an index (npm, pnpm, Yarn, uv, Go, Homebrew) are cleaned
   with their own command; Docker, Podman, nerdctl and Ollama only with theirs (`image rm`, `container rm`,

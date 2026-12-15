@@ -219,6 +219,17 @@ class ScanTest(Fixture):
         found = self.rel(self.scan(kinds=set(), patterns=[".git", "*"]))
         self.assertFalse([p for p in found if ".git" in Path(p).parts or ".app" in p])
 
+    def test_scan_skips_bind_mounts(self) -> None:
+        from unittest import mock
+
+        real = os.path.realpath(self.root)
+        table = [real + "/web app/node_modules", real + "/py"]  # what Linux's mount table would list
+        with mock.patch.object(scanner, "mount_points", lambda: table):
+            found = self.rel(self.scan())
+        self.assertNotIn("web app/node_modules", found)  # the mount itself is no leftover
+        self.assertFalse([p for p in found if p.startswith("py/")])  # nor a place to look
+        self.assertIn("web app/.next", found)
+
     def test_skip_folders(self) -> None:
         found = self.rel(self.scan(skip=[self.root / "py"]))
         self.assertFalse([p for p in found if p.startswith("py/")])
@@ -313,6 +324,82 @@ class RemoveTest(Fixture):
         os.chmod(folder / "sub", stat.S_IRUSR | stat.S_IXUSR)
         self.assertEqual(remove.permanent(folder), "")
         self.assertFalse(folder.exists())
+
+    def test_permanent_refuses_a_disk_mounted_inside(self) -> None:
+        from unittest import mock
+
+        folder = self.root / "node_modules"
+        (folder / "mnt" / "data").mkdir(parents=True)
+        (folder / "mnt" / "data" / "keep").write_text("x")
+        mount = str(folder / "mnt")
+        real_lstat = os.lstat
+
+        def lstat(path, *args, **kwargs):  # the folder "mnt" looks like another disk
+            st = real_lstat(path, *args, **kwargs)
+            if os.fspath(path) == mount:
+                return os.stat_result((*st[:2], st.st_dev + 1, *st[3:]))
+            return st
+
+        with mock.patch.object(os, "lstat", lstat):
+            self.assertEqual(scanner.other_disk_inside(str(folder)), mount)
+            self.assertIn("another disk is mounted inside it", remove.permanent(folder))
+        self.assertTrue((folder / "mnt" / "data" / "keep").exists())
+        self.assertIsNone(scanner.other_disk_inside(str(folder)))
+
+    def test_permanent_refuses_a_bind_mount_inside(self) -> None:
+        from unittest import mock
+
+        folder = self.root / "node_modules"
+        (folder / "bound").mkdir(parents=True)
+        point = os.path.join(os.path.realpath(folder), "bound")
+        with mock.patch.object(scanner, "mount_points", lambda: ["/", point]):
+            self.assertEqual(scanner.other_disk_inside(str(folder)), point)
+            self.assertIn("another disk is mounted inside it", remove.permanent(folder))
+        self.assertTrue(folder.exists())
+
+    def test_permanent_refuses_a_bind_mount_at_the_folder_not_above(self) -> None:
+        from unittest import mock
+
+        folder = self.root / "node_modules"
+        (folder / "x").mkdir(parents=True)
+        real = os.path.realpath(folder)
+        with mock.patch.object(scanner, "mount_points", lambda: ["/", real]):
+            self.assertIn("it is a mount point", remove.permanent(folder))
+        self.assertTrue((folder / "x").exists())
+        with mock.patch.object(scanner, "mount_points", lambda: ["/", os.path.dirname(real)]):
+            self.assertEqual(remove.permanent(folder), "")  # a mount above: just a folder on that disk
+        self.assertFalse(folder.exists())
+
+    def test_mount_table_unescapes_paths(self) -> None:
+        table = self.root / "mountinfo"
+        table.write_text(
+            "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n"
+            "90 22 8:1 /data /home/me/my\\040work/node_modules/x rw - ext4 /dev/sda1 rw\n"
+        )
+        self.assertEqual(scanner.mount_points(str(table)), ["/", "/home/me/my work/node_modules/x"])
+
+    @unittest.skipUnless(hasattr(os, "fwalk"), "no os.fwalk on Windows")
+    def test_delete_leaves_a_disk_mounted_after_the_check(self) -> None:
+        from unittest import mock
+
+        folder = self.root / "node_modules"
+        (folder / "mnt" / "data").mkdir(parents=True)
+        (folder / "mnt" / "data" / "keep").write_text("x")
+        (folder / "junk").write_text("x")
+        mounted = {os.lstat(p).st_ino for p in [folder / "mnt", folder / "mnt" / "data"]}
+        real_fstat = os.fstat
+
+        def fstat(fd):  # "mnt" and all in it became another disk after permanent() checked
+            st = real_fstat(fd)
+            if st.st_ino in mounted:
+                return os.stat_result((*st[:2], st.st_dev + 1, *st[3:]))
+            return st
+
+        with mock.patch.object(os, "fstat", fstat):
+            errors = remove._delete_tree(folder)
+        self.assertTrue((folder / "mnt" / "data" / "keep").exists())
+        self.assertFalse((folder / "junk").exists())
+        self.assertTrue(any("another disk is mounted there" in e for e in errors), errors)
 
     def test_remove_through_the_session(self) -> None:
         session = server.Session()

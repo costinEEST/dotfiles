@@ -14,7 +14,7 @@ from pathlib import Path
 
 import guard
 from kinds import BY_ID, MAC, WIN, match, self_ignoring
-from scanner import Item, Options, _Sizer
+from scanner import Item, Options, _Sizer, other_disk_inside
 
 
 def recheck(item: Item, opts: Options, allowed_places: list[Path]) -> str:
@@ -114,7 +114,60 @@ def trash(path: Path) -> str:
 
 
 def permanent(path: Path) -> str:
-    """Delete for good, without following links. Read-only files are made writable first."""
+    """Delete for good, without following links or crossing into another disk.
+    Read-only files are made writable first."""
+    if not os.path.isdir(path) or os.path.islink(path):
+        os.unlink(path)
+        return ""
+    mount = other_disk_inside(str(path))
+    if mount == os.path.realpath(path):
+        return "it is a mount point (another disk, or a bind mount); nothing was deleted. Unmount it first"
+    if mount:
+        return f"another disk is mounted inside it at {mount}; nothing was deleted. Unmount it first"
+    errors = _delete_tree(path) if hasattr(os, "fwalk") else _delete_tree_windows(path)
+    if errors:
+        more = f" and {len(errors) - 3} more" if len(errors) > 3 else ""
+        return "some files couldn't be deleted: " + "; ".join(errors[:3]) + more
+    return ""
+
+
+def _delete_tree(top: Path) -> list[str]:
+    """Bottom-up, through open folder handles. Each folder's disk is checked on its handle just
+    before its contents go, so a disk mounted after the check above is left alone too."""
+    errors: list[str] = []
+    dev = os.lstat(top).st_dev
+
+    def remove_entry(name: str, fd: int) -> None:
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        remove = os.rmdir if stat.S_ISDIR(st.st_mode) else os.unlink
+        try:
+            remove(name, dir_fd=fd)
+        except PermissionError:
+            os.chmod(fd, stat.S_IRWXU)  # a read-only folder: its entries can't go until it is writable
+            remove(name, dir_fd=fd)
+
+    def note(e: OSError) -> None:
+        errors.append(f"{e.filename}: {e.strerror}")
+
+    for folder, subfolders, files, fd in os.fwalk(top, topdown=False, follow_symlinks=False, onerror=note):
+        if os.fstat(fd).st_dev != dev:
+            errors.append(f"{folder}: another disk is mounted there, left alone")
+            continue
+        for name in [*files, *subfolders]:
+            try:
+                remove_entry(name, fd)
+            except OSError as e:
+                errors.append(f"{os.path.join(folder, name)}: {e.strerror}")
+    if not errors:
+        try:
+            os.rmdir(top)
+        except OSError as e:
+            errors.append(f"{top}: {e.strerror}")
+    return errors
+
+
+def _delete_tree_windows(path: Path) -> list[str]:
+    """Windows has no os.fwalk. shutil.rmtree doesn't enter junctions, the folders other volumes are mounted on."""
     errors: list[str] = []
 
     def retry(func, p, exc_info) -> None:
@@ -125,17 +178,11 @@ def permanent(path: Path) -> str:
         except OSError as e:
             errors.append(f"{p}: {e.strerror}")
 
-    if os.path.isdir(path) and not os.path.islink(path):
-        if sys.version_info >= (3, 12):
-            shutil.rmtree(path, onexc=lambda f, p, e: retry(f, p, e))
-        else:
-            shutil.rmtree(path, onerror=retry)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=lambda f, p, e: retry(f, p, e))
     else:
-        os.unlink(path)
-    if errors:
-        more = f" and {len(errors) - 3} more" if len(errors) > 3 else ""
-        return "some files couldn't be deleted: " + "; ".join(errors[:3]) + more
-    return ""
+        shutil.rmtree(path, onerror=retry)
+    return errors
 
 
 def run_command(cmd: list[str]) -> str:

@@ -11,6 +11,7 @@ import fnmatch
 import json
 import os
 import queue
+import re
 import shutil
 import stat
 import subprocess
@@ -101,12 +102,14 @@ class _Sizer:
         return blocks * 512 if blocks is not None else st.st_size
 
     def measure(self, top: str, cancel: threading.Event) -> tuple[int, int, float]:
-        """(bytes, files, newest mtime) of a folder, not following links."""
+        """(bytes, files, newest mtime) of a folder, not following links, nor into another disk."""
         total = files = 0
         newest = 0.0
+        dev = None
         stack = [top]
         with contextlib.suppress(OSError):
-            newest = os.lstat(top).st_mtime
+            st = os.lstat(top)
+            newest, dev = st.st_mtime, st.st_dev
         while stack and not cancel.is_set():
             d = stack.pop()
             try:
@@ -118,13 +121,45 @@ class _Sizer:
                             continue
                         newest = max(newest, st.st_mtime)
                         if stat.S_ISDIR(st.st_mode):
-                            stack.append(e.path)
+                            if st.st_dev == dev:  # not a disk mounted inside it
+                                stack.append(e.path)
                         else:
                             files += 1
                             total += self.file_bytes(st)
             except OSError:
                 continue
         return total, files, newest
+
+
+def mount_points(table: str = "/proc/self/mountinfo") -> list[str]:
+    """Linux's mount table, bind mounts included: those keep the disk number, so only this shows them."""
+    try:
+        with open(table, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return []  # macOS and Windows: a mount is always another disk number
+    # The fifth field is the mount point, with space, tab, newline and backslash written as \ooo.
+    unescape = re.compile(r"\\([0-7]{3})")
+    return [
+        unescape.sub(lambda m: chr(int(m.group(1), 8)), line.split(" ")[4]) for line in lines if line.count(" ") >= 4
+    ]
+
+
+def other_disk_inside(top: str) -> str | None:
+    """The first place at or inside `top` where another disk, or a bind mount, is mounted, or None.
+    A mount above it is fine: then `top` is just a folder on that disk."""
+    real = os.path.realpath(top)
+    for point in mount_points():
+        if point == real or point.startswith(real.rstrip(os.sep) + os.sep):
+            return point
+    dev = os.lstat(top).st_dev
+    for folder, subfolders, _files in os.walk(top, followlinks=False):
+        for name in subfolders:
+            path = os.path.join(folder, name)
+            with contextlib.suppress(OSError):
+                if os.lstat(path).st_dev != dev:
+                    return path
+    return None
 
 
 def _keep(item: Item, opts: Options, now: float) -> bool:
@@ -145,6 +180,13 @@ def _walk(opts: Options, prog: Progress, sizer: _Sizer, add) -> None:
     home_scan = any(guard.same(r, guard.HOME) for r in opts.roots)
     skips = [guard.norm(s) for s in opts.skip]
     self_ignore = "self-ignoring" in opts.kinds
+    # Linux mount points below a root, as the walk spells them (a root may be reached through a
+    # link). A bind mount keeps the disk number, so the st_dev check below can't see it.
+    mounts: set[str] = set()
+    table = mount_points()
+    for root in opts.roots:
+        real = os.path.realpath(root).rstrip(os.sep)
+        mounts |= {str(root).rstrip(os.sep) + m[len(real) :] for m in table if m.startswith(real + os.sep)}
 
     def found(path: Path, root: Path, kind_id: str, is_dir: bool) -> None:
         st = os.lstat(path)  # before measuring: the identity checked again before removal
@@ -191,6 +233,8 @@ def _walk(opts: Options, prog: Progress, sizer: _Sizer, add) -> None:
                 skipped = is_dir and guard.skip_dir(path, e.name, home_scan)
                 if skipped and e.name in guard.SKIP_NAMES:
                     continue  # never .git and the like, not even by a pattern
+                if is_dir and (e.stat(follow_symlinks=False).st_dev != dev or e.path in mounts):
+                    continue  # another disk mounted here: neither a leftover nor a place to look
                 if opts.patterns and not skipped and any(fnmatch.fnmatchcase(e.name, p) for p in opts.patterns):
                     if not e.is_symlink():
                         found(path, root, "pattern", is_dir)
@@ -203,8 +247,6 @@ def _walk(opts: Options, prog: Progress, sizer: _Sizer, add) -> None:
                     continue
                 if skipped or any(guard.same(path, s) for s in skips):
                     continue
-                if e.stat(follow_symlinks=False).st_dev != dev:
-                    continue  # another disk mounted here
                 q.put((path, root, dev))
             except OSError:
                 continue
