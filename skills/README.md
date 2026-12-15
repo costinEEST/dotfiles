@@ -2,7 +2,7 @@
 
 | Skill | What it does |
 |---|---|
-| [`pdf-reader`](pdf-reader/SKILL.md) | Reads long PDFs a page at a time: download or take a PDF, index one text file per page, search, show pages with printed and PDF page numbers, render a page as an image, keep it for later questions. Script: [`pdf-reader/scripts/pdfread.py`](pdf-reader/scripts/pdfread.py). |
+| [`document-reader`](document-reader/SKILL.md) | Reads long PDFs a page at a time: download or take a PDF, index one text file per page, search, show pages with printed and PDF page numbers, render a page as an image, keep it for later questions. Script: [`document-reader/scripts/docread.py`](document-reader/scripts/docread.py). |
 
 - [Install a skill for every agent](#install-a-skill-for-every-agent)
 - [Writing a skill: Jev to design, Osmani to audit](#writing-a-skill-jev-to-design-osmani-to-audit)
@@ -14,13 +14,13 @@ The folders here are the originals. `convert-skill.py` installs them at user lev
 Codex and Claude Code get a symlink to this folder, Kiro a copy (it ignores symlinked skills).
 
 ```sh
-for agent in codex claude kiro; do python3 scripts/convert-skill.py skills/pdf-reader --global --target "$agent"; done
+for agent in codex claude kiro; do python3 scripts/convert-skill.py skills/document-reader --global --target "$agent"; done
 ```
 
 After a change to a skill, Codex and Claude Code see it at once through the link. Kiro's copy is a real file: run the
 Kiro line again with `--force` to replace it.
 
-`pdf-reader` keeps its PDFs and their text in `.pdf-reader/` at the project root (or `$PDF_READER_HOME`): the one
+`document-reader` keeps its PDFs and their text in `.document-reader/` at the project root (a `.pdf-reader/` library from before the rename is moved there) (or `$DOCUMENT_READER_HOME`): the one
 place an agent's sandbox can always write, such as Codex's. The folder ignores itself in Git (its `.gitignore` holds
 `*`), and stays: PDFs are kept for later questions until you ask to remove one. Each project indexes its own copy of a PDF. If the project is in a
 synced folder (iCloud Desktop, Dropbox), the text is synced with it. It needs `uv` (or `python3 -m pip install pypdf`) to add a PDF, poppler's `pdftoppm` to render pages

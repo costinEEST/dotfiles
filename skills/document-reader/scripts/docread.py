@@ -9,21 +9,21 @@
 """Read long PDFs a page at a time: add, search, show, render, remove.
 
 `add` downloads a PDF (or takes a local one, as a path or a file:// link) into the
-project's .pdf-reader/ library and turns it into one text file per page, with its table of contents and both page
+project's .document-reader/ library and turns it into one text file per page, with its table of contents and both page
 numbers. After that, `search`, `toc`, `show` and `list` read the text and need only
 Python. `images` and `render` show a page as pictures. `remove` deletes one PDF's
-folder; the library stays.
+folder; the library stays. A .pdf-reader/ library from before the rename is moved here.
 
-    uv run --no-project pdfread.py add https://example.org/paper.pdf
-    uv run --no-project pdfread.py add ~/Books/manual.pdf --slug manual
-    uv run --no-project pdfread.py add 'file:///Users/me/My%20Book.pdf'
-    python3 -I pdfread.py list
-    python3 -I pdfread.py search 'linker script' --doc manual -C 2
-    python3 -I pdfread.py toc --doc manual
-    python3 -I pdfread.py show manual 114           # text of PDF page 114
-    python3 -I pdfread.py render manual 114         # PNG of the page (needs poppler's pdftoppm)
-    uv run --no-project pdfread.py images manual 27 # the pictures page 27 draws
-    python3 -I pdfread.py remove manual
+    uv run --no-project docread.py add https://example.org/paper.pdf
+    uv run --no-project docread.py add ~/Books/manual.pdf --slug manual
+    uv run --no-project docread.py add 'file:///Users/me/My%20Book.pdf'
+    python3 -I docread.py list
+    python3 -I docread.py search 'linker script' --doc manual -C 2
+    python3 -I docread.py toc --doc manual
+    python3 -I docread.py show manual 114           # text of PDF page 114
+    python3 -I docread.py render manual 114         # PNG of the page (needs poppler's pdftoppm)
+    uv run --no-project docread.py images manual 27 # the pictures page 27 draws
+    python3 -I docread.py remove manual
 
 `add`, `index` and `images` need pypdf: `uv run` reads the header above and fetches it
 into uv's cache (nothing installed). Without uv: `python3 -m pip install pypdf`.
@@ -37,7 +37,7 @@ languages. Pages are rendered with poppler's pdftoppm.
 Page numbers: "p.93 (PDF 114)" = printed page 93, page 114 of the PDF file. Commands
 take the PDF number.
 
-Library: $PDF_READER_HOME, else .pdf-reader/ in the project: the closest folder above
+Library: $DOCUMENT_READER_HOME, else .document-reader/ in the project: the closest folder above
 the current one that has .git, or the current folder outside Git. It ignores itself in
 Git (a .gitignore holding `*`), and an agent's sandbox can always write there. One
 folder per PDF: source.pdf (when downloaded), p0001.txt..., toc.md, meta.json, img/, render/.
@@ -59,7 +59,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-LIBRARY_NAME = ".pdf-reader"
+LIBRARY_NAME = ".document-reader"
+OLD_LIBRARY_NAME = ".pdf-reader"  # the library before the skill was renamed
 
 
 def project_root(start: Path) -> Path:
@@ -70,7 +71,24 @@ def project_root(start: Path) -> Path:
     return start
 
 
-LIBRARY = Path(os.environ.get("PDF_READER_HOME") or project_root(Path.cwd().resolve()) / LIBRARY_NAME)
+LIBRARY = Path(os.environ.get("DOCUMENT_READER_HOME") or project_root(Path.cwd().resolve()) / LIBRARY_NAME)
+GITIGNORE = "# Created by document-reader: PDFs and their text stay out of Git.\n*\n"
+
+
+def migrate() -> None:
+    """Move a .pdf-reader/ library from before the rename, with its books and their OCR."""
+    old = LIBRARY.parent / OLD_LIBRARY_NAME
+    if "DOCUMENT_READER_HOME" in os.environ or LIBRARY.exists() or not old.is_dir():
+        return
+    old.rename(LIBRARY)
+    (LIBRARY / ".gitignore").write_text(GITIGNORE)
+    for meta_path in LIBRARY.glob("*/meta.json"):  # a downloaded PDF lives in the library
+        meta = json.loads(meta_path.read_text())
+        meta["file"] = meta["file"].replace(str(old) + os.sep, str(LIBRARY) + os.sep)
+        meta_path.write_text(json.dumps(meta, indent=1, ensure_ascii=False))
+    print(f"moved the library {old} -> {LIBRARY} (pdf-reader is now document-reader)", file=sys.stderr)
+
+
 MAX_DOWNLOAD = 500 * 1024 * 1024  # bytes
 INDEX_MARK = re.compile(r"idx_[0-9a-f]{8}")  # index anchors some publishers leave in the text
 
@@ -130,7 +148,7 @@ def download(url: str, dest: Path) -> None:
     """Stream an http(s) URL to dest, refusing anything that isn't a PDF."""
     if urllib.parse.urlparse(url).scheme not in ("http", "https"):
         die(f"only http and https URLs can be downloaded: {url}")
-    request = urllib.request.Request(url, headers={"User-Agent": "pdf-reader"})
+    request = urllib.request.Request(url, headers={"User-Agent": "document-reader"})
     tmp = dest.with_suffix(".part")
     try:
         with urllib.request.urlopen(request, timeout=60) as response, tmp.open("wb") as out:
@@ -416,9 +434,9 @@ def make_library() -> None:
         LIBRARY.mkdir(parents=True, exist_ok=True)
         ignore = LIBRARY / ".gitignore"
         if not ignore.exists():
-            ignore.write_text("# Created by pdf-reader: PDFs and their text stay out of Git.\n*\n")
+            ignore.write_text(GITIGNORE)
     except OSError as e:
-        die(f"cannot write the library {LIBRARY} ({e.strerror}). Set PDF_READER_HOME to a folder you can write.")
+        die(f"cannot write the library {LIBRARY} ({e.strerror}). Set DOCUMENT_READER_HOME to a folder you can write.")
 
 
 def add(source: str, slug: str | None, title: str | None, ocr: str, lang: str, engine: str) -> None:
@@ -685,6 +703,8 @@ def main() -> None:
     r = sub.add_parser("remove", help="delete a PDF's folder from the library")
     r.add_argument("doc")
     args = p.parse_args()
+
+    migrate()
 
     if args.cmd == "add":
         add(args.source, args.slug, args.title, args.ocr, args.lang, args.engine)

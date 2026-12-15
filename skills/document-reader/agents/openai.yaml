@@ -2,4 +2,4 @@
 interface:
   display_name: "PDF Reader"
   short_description: "Search and cite long PDFs a page at a time"
-  default_prompt: "Use $pdf-reader to answer from this PDF."
+  default_prompt: "Use $document-reader to answer from this PDF."
