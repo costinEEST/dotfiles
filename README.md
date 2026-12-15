@@ -103,6 +103,7 @@ show up in `git status`: move them to `~/.zshrc.local`.
 
 ```sh
 uvx ruff check .
+uvx ruff format --check .
 ./install.sh --dry-run --skills
 ```
 

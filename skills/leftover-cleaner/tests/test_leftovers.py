@@ -143,8 +143,11 @@ class ServeOptions(unittest.TestCase):
         def abspath(p: str) -> str:
             return {"C:": "C:\\Users\\me"}.get(p, p)
 
-        with mock.patch.object(leftovers.os, "path", ntpath), mock.patch.object(ntpath, "abspath", abspath), \
-                mock.patch.object(leftovers.os, "getcwd", lambda: "D:\\work"):
+        with (
+            mock.patch.object(leftovers.os, "path", ntpath),
+            mock.patch.object(ntpath, "abspath", abspath),
+            mock.patch.object(leftovers.os, "getcwd", lambda: "D:\\work"),
+        ):
             self.assertEqual(leftovers._absolute("C:foo"), "C:\\Users\\me\\foo")
             self.assertEqual(leftovers._absolute("foo\\.."), "D:\\work\\foo\\..")
             self.assertEqual(leftovers._absolute("C:\\x"), "C:\\x")
