@@ -63,9 +63,56 @@ def _alive(state: dict | None) -> bool:
         return False
 
 
+SIZES = {"any": 0, "1MB": 1_000_000, "10MB": 10_000_000, "100MB": 100_000_000, "1GB": 1_000_000_000}
+AGES = (0, 30, 90, 365)
+
+
+def _absolute(text: str) -> str:
+    """A path typed on the command line, made absolute from the folder serve runs in.
+
+    Only the current folder is put in front: no symlink is resolved and no .. collapsed, because the form judges
+    the name as typed and resolves it itself (alias/.. is the folder above alias's target, not the current folder).
+    A blank stays blank, for the form to refuse or ignore as it does a blank line.
+    On Windows, C:foo starts from the current folder of drive C:, which abspath("C:") gives.
+    """
+    raw = os.path.expanduser(text.strip())
+    if not raw:
+        return ""
+    drive = os.path.splitdrive(raw)[0]
+    base = os.path.abspath(drive) if drive and not os.path.isabs(raw) else os.getcwd()
+    return os.path.join(base, raw)
+
+
+def prefill(args) -> tuple[dict, str]:
+    """serve's options as the form's choices, or an error.
+
+    The form's own check (Session.parse) judges the folders and names, so serve never accepts what Scan refuses.
+    """
+    out: dict = {}
+    if args.root:
+        out["where"], out["folders"] = "folders", "\n".join(_absolute(r) for r in args.root)
+    if args.skip:
+        out["skip"] = "\n".join(_absolute(s) for s in args.skip)
+    if args.kind:
+        unknown = sorted(set(args.kind) - set(kinds.BY_ID))
+        if unknown:
+            return {}, f"unknown kind {', '.join(unknown)}; see `kinds`"
+        out["kinds"] = args.kind
+    if args.pattern:
+        out["patterns"] = "\n".join(args.pattern)
+    if args.min_size is not None:
+        out["min_size"] = SIZES[args.min_size]
+    if args.min_age is not None:
+        out["min_age"] = args.min_age
+    _, errors = server.Session().parse(out)
+    # No kind chosen is fine here: the user picks them on the page.
+    bad = [errors[k] for k in ("folders", "skip", "patterns") if k in errors]
+    return ({}, " ".join(bad)) if bad else (out, "")
+
+
 def cmd_run(args) -> int:
     """The server itself, in the foreground (serve starts this in the background)."""
-    app = server.App(args.port)
+    app = server.App(args.port, json.loads(args.prefill))
     f = server.state_dir() / STATE
     f.write_text(json.dumps({"pid": os.getpid(), "url": app.url, "started": time.time()}), encoding="utf-8")
     if os.name != "nt":
@@ -81,16 +128,23 @@ def cmd_run(args) -> int:
 
 
 def cmd_serve(args) -> int:
+    choices, err = prefill(args)
+    if err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
     st = _state()
     if _alive(st):
         assert st is not None
         print(f"Already running: {st['url']}")
+        if choices:
+            print("Its form keeps its own choices: run `stop`, then `serve` with these options again.")
         if not args.no_browser:
             webbrowser.open(st["url"])
         return 0
     (server.state_dir() / STATE).unlink(missing_ok=True)
     out = open(server.state_dir() / "server.log", "a", encoding="utf-8")  # noqa: SIM115 (the child keeps it)
     cmd = [sys.executable, "-I", str(Path(__file__).resolve()), "_run", "--port", str(args.port)]
+    cmd += ["--prefill", json.dumps(choices)]
     if os.name == "nt":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
         subprocess.Popen(cmd, stdout=out, stderr=out, stdin=subprocess.DEVNULL, creationflags=flags)
@@ -214,15 +268,22 @@ def cmd_kinds(args) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("serve", help="start the page")
     s.add_argument("--no-browser", action="store_true", help="print the address without opening a browser")
     s.add_argument("--port", type=int, default=0, help="port (default: a free one)")
+    s.add_argument("--root", action="append", help="fill in a folder to scan (repeat); default: the home folder")
+    s.add_argument("--skip", action="append", help="fill in a folder to skip (repeat)")
+    s.add_argument("--kind", action="append", help="tick only these kinds (repeat); see `kinds`")
+    s.add_argument("--pattern", action="append", help="fill in a folder or file name to look for (repeat)")
+    s.add_argument("--min-size", choices=list(SIZES), help="minimum size to show")
+    s.add_argument("--min-age", type=int, choices=AGES, help="days unchanged")
     s.set_defaults(func=cmd_serve)
     r = sub.add_parser("_run")
     r.add_argument("--port", type=int, default=0)
+    r.add_argument("--prefill", default="{}")
     r.set_defaults(func=cmd_run)
     sub.add_parser("status").set_defaults(func=cmd_status)
     sub.add_parser("stop").set_defaults(func=cmd_stop)
@@ -238,7 +299,11 @@ def main(argv: list[str] | None = None) -> int:
     sc.add_argument("--json", action="store_true")
     sc.set_defaults(func=cmd_scan)
     sub.add_parser("kinds").set_defaults(func=cmd_kinds)
-    args = p.parse_args(argv)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     return args.func(args)
 
 

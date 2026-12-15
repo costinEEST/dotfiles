@@ -250,8 +250,9 @@ def start_command() -> str:
     return f"python3 -I {shlex.quote(str(script))} serve"
 
 
-def config() -> dict:
+def config(prefill: dict | None = None) -> dict:
     return {
+        "prefill": prefill or {},
         "kinds": kinds.describe(),
         "groups": [{"id": g, "label": label, "hint": hint} for g, (label, hint) in kinds.GROUPS.items()],
         "home": str(kinds.HOME),
@@ -317,7 +318,7 @@ class Handler(BaseHTTPRequestHandler):
             f = PAGE / STATIC[rest]
             self._send(HTTPStatus.OK, f.read_bytes(), TYPES[f.suffix])
         elif rest == "api/config":
-            self._json(HTTPStatus.OK, config())
+            self._json(HTTPStatus.OK, config(self.app.prefill))
         elif rest == "api/scan":
             self._json(HTTPStatus.OK, self.app.session.status())
         elif rest == "api/ping":
@@ -379,8 +380,9 @@ class Handler(BaseHTTPRequestHandler):
 class App(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port: int = 0) -> None:
+    def __init__(self, port: int = 0, prefill: dict | None = None) -> None:
         super().__init__(("127.0.0.1", port), Handler)
+        self.prefill = prefill or {}  # choices from serve's options, filled into the form (never scanned by itself)
         self.port = self.server_address[1]
         self.token = secrets.token_urlsafe(24)
         self.session = Session()

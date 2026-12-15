@@ -25,6 +25,7 @@ sys.path.insert(0, str(HERE))
 
 import guard  # noqa: E402
 import kinds  # noqa: E402
+import leftovers  # noqa: E402
 import make_fixture  # noqa: E402
 import remove  # noqa: E402
 import scanner  # noqa: E402
@@ -55,6 +56,111 @@ PROJECT_KINDS = {
     "doc-library",
     "self-ignoring",
 }
+
+
+class ServeOptions(unittest.TestCase):
+    def parse(self, *argv: str) -> tuple[dict, str]:
+        return leftovers.prefill(leftovers.build_parser().parse_args(["serve", *argv]))
+
+    def test_options_fill_the_form(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            got, err = self.parse("--root", d, "--kind", "venv", "--min-size", "any", "--min-age", "30")
+        self.assertEqual(err, "")
+        self.assertEqual(got, {"where": "folders", "folders": d, "kinds": ["venv"], "min_size": 0, "min_age": 30})
+        self.assertEqual(self.parse(), ({}, ""))
+
+    def in_folder(self, folder: Path, *argv: str) -> tuple[dict, str]:
+        cwd = os.getcwd()
+        os.chdir(folder)
+        try:
+            return self.parse(*argv)
+        finally:
+            os.chdir(cwd)
+
+    def test_relative_paths_reach_the_form_absolute(self) -> None:
+        # The form refuses a relative folder, and the server runs in another folder than serve.
+        with tempfile.TemporaryDirectory() as d:
+            base = guard.norm(d)
+            (base / "proj" / "keep").mkdir(parents=True)
+            got, err = self.in_folder(base, "--root", "proj", "--skip", "proj/keep", "--kind", "venv")
+            self.assertEqual(err, "")
+            self.assertEqual(got["folders"], str(base / "proj"))
+            self.assertEqual(got["skip"], str(base / "proj" / "keep"))
+            opts, errors = server.Session().parse(got)
+            self.assertEqual(errors, {})
+            assert opts is not None
+            self.assertEqual(opts.roots, [base / "proj"])
+            self.assertEqual(opts.skip, [base / "proj" / "keep"])
+
+    def test_serve_and_scan_agree_on_a_symlinked_root(self) -> None:
+        # alias -> node_modules: Scan judges the name as typed, so serve must hand it that name.
+        with tempfile.TemporaryDirectory() as d:
+            base = guard.norm(d)
+            (base / "node_modules").mkdir()
+            try:
+                (base / "alias").symlink_to(base / "node_modules", target_is_directory=True)
+            except OSError:
+                self.skipTest("can't make a symlink here")
+            got, err = self.in_folder(base, "--root", "alias")
+            self.assertEqual(err, "")
+            self.assertEqual(got["folders"], str(base / "alias"))
+            opts, errors = server.Session().parse({**got, "kinds": ["venv"]})
+            self.assertEqual(errors, {})
+            assert opts is not None
+            self.assertEqual(opts.roots, [base / "node_modules"])
+
+    def test_dot_dot_after_a_symlink_is_left_for_the_form(self) -> None:
+        # alias -> other/child, so alias/.. is other, not the folder serve runs in.
+        with tempfile.TemporaryDirectory() as d:
+            base = guard.norm(d)
+            (base / "other" / "child" / "keep").mkdir(parents=True)
+            try:
+                (base / "alias").symlink_to(base / "other" / "child", target_is_directory=True)
+            except OSError:
+                self.skipTest("can't make a symlink here")
+            got, err = self.in_folder(base, "--root", "alias/..", "--skip", "alias/../child/keep")
+            self.assertEqual(err, "")
+            opts, errors = server.Session().parse({**got, "kinds": ["venv"]})
+            self.assertEqual(errors, {})
+            assert opts is not None
+            self.assertEqual(opts.roots, [base / "other"])
+            self.assertEqual(opts.skip, [base / "other" / "child" / "keep"])
+
+    def test_blanks_are_judged_as_on_the_form(self) -> None:
+        self.assertIn("at least one folder", self.parse("--root", "")[1])
+        got, err = self.parse("--skip", " ")
+        self.assertEqual(err, "")
+        opts, errors = server.Session().parse({**got, "kinds": ["venv"]})
+        self.assertEqual(errors, {})
+        assert opts is not None
+        self.assertEqual(opts.skip, [])
+
+    def test_drive_relative_paths_use_that_drives_folder(self) -> None:
+        # Windows rules, checked anywhere: C:foo while in D:\work is foo in drive C:'s current folder.
+        import ntpath
+        from unittest import mock
+
+        def abspath(p: str) -> str:
+            return {"C:": "C:\\Users\\me"}.get(p, p)
+
+        with mock.patch.object(leftovers.os, "path", ntpath), mock.patch.object(ntpath, "abspath", abspath), \
+                mock.patch.object(leftovers.os, "getcwd", lambda: "D:\\work"):
+            self.assertEqual(leftovers._absolute("C:foo"), "C:\\Users\\me\\foo")
+            self.assertEqual(leftovers._absolute("foo\\.."), "D:\\work\\foo\\..")
+            self.assertEqual(leftovers._absolute("C:\\x"), "C:\\x")
+            self.assertEqual(leftovers._absolute("\\\\host\\share\\x"), "\\\\host\\share\\x")
+
+    def test_serve_refuses_what_scan_refuses(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            base = guard.norm(d)
+            (base / "node_modules").mkdir()
+            self.assertIn("kind of leftover", self.in_folder(base, "--root", "node_modules")[1])
+            self.assertIn("No such folder", self.parse("--skip", str(base / "missing"))[1])
+        self.assertIn("is a path", self.parse("--pattern", "a/b")[1])
+
+    def test_bad_options_are_refused(self) -> None:
+        self.assertIn("unknown kind", self.parse("--kind", "bogus")[1])
+        self.assertIn("system folder", self.parse("--root", "/")[1])
 
 
 class Fixture(unittest.TestCase):

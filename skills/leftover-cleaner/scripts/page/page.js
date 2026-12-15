@@ -136,6 +136,11 @@ function readForm() {
   };
 }
 
+function defaults() {
+  return { where: "home", folders: "", skip: "", patterns: "", min_size: 10000000, min_age: 0,
+    kinds: state.config.kinds.filter((k) => k.default).map((k) => k.id) };
+}
+
 function save() {
   try { localStorage.setItem(STORE, JSON.stringify(readForm())); } catch { /* storage may be off */ }
 }
@@ -143,6 +148,9 @@ function save() {
 function restore() {
   let saved;
   try { saved = JSON.parse(localStorage.getItem(STORE) || "null"); } catch { saved = null; }
+  // Options given to `serve` replace what was saved from last time, one choice at a time.
+  const given = state.config.prefill || {};
+  if (Object.keys(given).length) saved = { ...(saved || defaults()), ...given };
   if (!saved) return;
   const form = $("#scan-form");
   for (const name of ["folders", "skip", "patterns"]) form.elements[name].value = saved[name] || "";
