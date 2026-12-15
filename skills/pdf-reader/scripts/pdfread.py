@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.9"
-# dependencies = ["pypdf[image]>=6"]  # [image] = Pillow, for the images command
+# dependencies = [
+#   "pypdf[image]>=6",  # [image] = Pillow, for the images command
+#   "pyobjc-framework-Vision>=10; sys_platform == 'darwin'",  # macOS text recognition, for OCR
+# ]
 # ///
 """Read long PDFs a page at a time: add, search, show, render, remove.
 
@@ -25,10 +28,11 @@ folder; the library stays.
 `add`, `index` and `images` need pypdf: `uv run` reads the header above and fetches it
 into uv's cache (nothing installed). Without uv: `python3 -m pip install pypdf`.
 
-Scanned pages without a text layer are read with Tesseract OCR (`--ocr auto`, the
-default): `brew install tesseract`, or apt install tesseract-ocr. `--ocr all` reads
-every page with OCR, for a text layer that is wrong; `--lang eng+ron` for other
-languages (tesseract --list-langs).
+Scanned pages without a text layer are read with OCR (`--ocr auto`, the default): on
+macOS with its built-in text recognition (Vision), elsewhere with Tesseract
+(apt install tesseract-ocr); `--engine tesseract` or `vision` chooses. `--ocr all`
+reads every page with OCR, for a text layer that is wrong; `--lang eng+ron` for other
+languages. Pages are rendered with poppler's pdftoppm.
 
 Page numbers: "p.93 (PDF 114)" = printed page 93, page 114 of the PDF file. Commands
 take the PDF number.
@@ -179,9 +183,15 @@ def guess_labels(texts: list[str], labels: list[str]) -> list[str]:
         return [label or "front" for label in labels]  # an empty label is an unnumbered page
     offsets: dict[int, int] = {}
     for i, text in enumerate(texts, 1):
-        first = text.split("\n", 1)[0]
-        # Layout text puts 2+ spaces between number and header, OCR one; the vote below guards.
-        m = re.match(r"\s*(\d+)\s+\S", first) or re.search(r"\S\s+(\d+)\s*$", first)
+        first, second = ([*text.split("\n", 2), "", ""])[:2]
+        # Layout text puts 2+ spaces between number and header, Tesseract one, and macOS text
+        # recognition gives the number a line of its own, before or after; the vote below guards.
+        m = (
+            re.match(r"\s*(\d+)\s+\S", first)
+            or re.search(r"\S\s+(\d+)\s*$", first)
+            or re.fullmatch(r"\s*(\d+)\s*", first)
+            or re.fullmatch(r"\s*(\d+)\s*", second)
+        )
         if m and 0 < int(m.group(1)) < i:
             off = i - int(m.group(1))
             offsets[off] = offsets.get(off, 0) + 1
@@ -214,6 +224,13 @@ OCR_INSTALL = {
     "winget install UB-Mannheim.TesseractOCR",
     "pdftoppm": "brew install poppler (macOS), apt install poppler-utils (Debian)",
 }
+# Tesseract's language codes, as --lang takes them, in Vision's spelling.
+VISION_LANGS = {
+    "eng": "en-US", "ron": "ro-RO", "fra": "fr-FR", "deu": "de-DE", "ita": "it-IT", "spa": "es-ES",
+    "por": "pt-BR", "nld": "nl-NL", "pol": "pl-PL", "ces": "cs-CZ", "rus": "ru-RU", "ukr": "uk-UA",
+    "swe": "sv-SE", "dan": "da-DK", "nor": "no-NO", "tur": "tr-TR", "jpn": "ja-JP", "kor": "ko-KR",
+    "chi_sim": "zh-Hans", "chi_tra": "zh-Hant", "ara": "ar-SA", "tha": "th-TH", "vie": "vi-VT",
+}  # fmt: skip
 
 
 def clean(text: str) -> str:
@@ -222,8 +239,29 @@ def clean(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def ocr_page(pdf: Path, n: int, lang: str) -> str:
-    """Render PDF page n at 300 dpi and read it with Tesseract."""
+def has_vision() -> bool:
+    if sys.platform != "darwin":
+        return False
+    try:
+        import Vision  # noqa: F401  (pyobjc-framework-Vision, from the header above)
+    except ImportError:
+        return False
+    return True
+
+
+def pick_engine(engine: str) -> str:
+    """auto: macOS's own text recognition on a Mac (as accurate on clean scans, better on poor
+    ones, and nothing printed for a blank page), Tesseract elsewhere."""
+    if engine == "vision" and not has_vision():
+        die("--engine vision needs macOS and pyobjc-framework-Vision: run the script with `uv run`")
+    if engine == "auto":
+        return "vision" if has_vision() else "tesseract"
+    return engine
+
+
+def ocr_page(pdf: Path, n: int, lang: str, engine: str) -> str:
+    """Render PDF page n at 300 dpi and read it with OCR. A blank page, or print showing
+    through the paper, gives no words or made-up ones with a low confidence: it stays empty."""
     with tempfile.TemporaryDirectory() as tmp:
         image = Path(tmp) / "page"
         subprocess.run(
@@ -231,31 +269,55 @@ def ocr_page(pdf: Path, n: int, lang: str) -> str:
             check=True,
             capture_output=True,
         )
-        subprocess.run(
-            ["tesseract", f"{image}.png", str(image), "-l", lang, "--psm", "3", "txt", "tsv"],
-            check=True,
-            capture_output=True,
-            text=True,
-            env={**os.environ, "OMP_THREAD_LIMIT": "1"},  # one thread each; pages run in parallel
-        )
-        text = Path(f"{image}.txt").read_text()
-        confidence = [float(row[10]) for row in tsv_words(Path(f"{image}.tsv"))]
-    # A blank page, or print showing through the paper, gives few words or made-up ones:
-    # Tesseract's own confidence is around 25 there and above 90 on a printed page.
-    if len(confidence) < 3 or sum(confidence) / len(confidence) < 60:
+        read = vision_read if engine == "vision" else tesseract_read
+        text, confidence = read(Path(f"{image}.png"), lang)
+    # Confidence 0-100 for each word (Tesseract) or line (Vision): around 25 on show-through,
+    # above 90 on a printed page. A page of fewer than 3 words is a scanner's speck.
+    if len(text.split()) < 3 or not confidence or sum(confidence) / len(confidence) < 60:
         return ""
     return clean(text)
 
 
-def tsv_words(tsv: Path) -> list[list[str]]:
-    """The word rows of Tesseract's TSV output (level 5, with text and a confidence)."""
-    rows = [line.split("\t") for line in tsv.read_text().splitlines()[1:]]
-    return [row for row in rows if len(row) == 12 and row[0] == "5" and row[11].strip() and float(row[10]) >= 0]
+def tesseract_read(png: Path, lang: str) -> tuple[str, list[float]]:
+    out = png.with_suffix("")
+    subprocess.run(
+        ["tesseract", str(png), str(out), "-l", lang, "--psm", "3", "txt", "tsv"],
+        check=True,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "OMP_THREAD_LIMIT": "1"},  # one thread each; pages run in parallel
+    )
+    rows = [line.split("\t") for line in out.with_suffix(".tsv").read_text().splitlines()[1:]]
+    words = [row for row in rows if len(row) == 12 and row[0] == "5" and row[11].strip() and float(row[10]) >= 0]
+    return out.with_suffix(".txt").read_text(), [float(row[10]) for row in words]
 
 
-def ocr_pages(pdf: Path, pages: list[int], lang: str) -> dict[int, str]:
-    """OCR the given PDF pages (1-based) in parallel, printing progress."""
-    missing = [tool for tool in ("tesseract", "pdftoppm") if not shutil.which(tool)]
+def vision_read(png: Path, lang: str) -> tuple[str, list[float]]:
+    import Foundation
+    import Vision
+
+    request = Vision.VNRecognizeTextRequest.alloc().init()
+    request.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
+    request.setUsesLanguageCorrection_(True)
+    codes = [VISION_LANGS.get(code, code) for code in lang.split("+")]
+    if all("-" in code for code in codes):
+        request.setRecognitionLanguages_(codes)
+    else:  # a language Vision has no name for here: let it detect the language
+        request.setAutomaticallyDetectsLanguage_(True)
+    handler = Vision.VNImageRequestHandler.alloc().initWithURL_options_(
+        Foundation.NSURL.fileURLWithPath_(str(png)), None
+    )
+    ok, error = handler.performRequests_error_([request], None)
+    if not ok:
+        raise RuntimeError(f"Vision: {error}")
+    lines = [result.topCandidates_(1)[0] for result in request.results() or []]
+    return "\n".join(line.string() for line in lines), [100 * line.confidence() for line in lines]
+
+
+def ocr_pages(pdf: Path, pages: list[int], lang: str, engine: str) -> dict[int, str]:
+    """OCR the given PDF pages (1-based), several at a time in separate processes, printing progress."""
+    tools = ("pdftoppm",) if engine == "vision" else ("tesseract", "pdftoppm")
+    missing = [tool for tool in tools if not shutil.which(tool)]
     if missing:
         print(
             f"warning: {len(pages)} page(s) have no text; OCR needs "
@@ -264,30 +326,41 @@ def ocr_pages(pdf: Path, pages: list[int], lang: str) -> dict[int, str]:
             file=sys.stderr,
         )
         return {}
-    print(f"OCR of {len(pages)} page(s) with Tesseract ({lang})...", file=sys.stderr)
+    name = "macOS text recognition" if engine == "vision" else "Tesseract"
+    print(f"OCR of {len(pages)} page(s) with {name} ({lang})...", file=sys.stderr)
     found: dict[int, str] = {}
-    workers = max(1, (os.cpu_count() or 2) - 1)
-    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
-        jobs = {pool.submit(ocr_page, pdf, n, lang): n for n in pages}
+    workers = max(1, min((os.cpu_count() or 2) - 1, 8 if engine == "vision" else 64))
+    with concurrent.futures.ProcessPoolExecutor(workers) as pool:  # threads don't speed up Vision
+        jobs = {pool.submit(ocr_page, pdf, n, lang, engine): n for n in pages}
         for done, job in enumerate(concurrent.futures.as_completed(jobs), 1):
             n = jobs[job]
             try:
                 found[n] = job.result()
-            except subprocess.CalledProcessError as e:
-                print(f"  PDF page {n}: OCR failed: {(e.stderr or '').strip()[-200:]}", file=sys.stderr)
+            except (subprocess.CalledProcessError, RuntimeError) as e:
+                detail = getattr(e, "stderr", None) or str(e)
+                print(f"  PDF page {n}: OCR failed: {detail.strip()[-200:]}", file=sys.stderr)
             if done % 25 == 0 or done == len(pages):
                 print(f"  {done}/{len(pages)}", file=sys.stderr)
     return found
 
 
 def index_pdf(
-    pdf: Path, folder: Path, slug: str, title: str, source: str, force: bool, ocr: str = "auto", lang: str = "eng"
+    pdf: Path,
+    folder: Path,
+    slug: str,
+    title: str,
+    source: str,
+    force: bool,
+    ocr: str = "auto",
+    lang: str = "eng",
+    engine: str = "auto",
 ) -> None:
     pypdf = need_pypdf("index")
     meta_path = folder / "meta.json"
     stamp = {"file": str(pdf), "size": pdf.stat().st_size, "mtime": int(pdf.stat().st_mtime), "ocr_mode": ocr}
     if ocr != "off":
-        stamp["ocr_lang"] = lang
+        engine = pick_engine(engine)
+        stamp["ocr_lang"], stamp["ocr_engine"] = lang, engine
     if not force and meta_path.exists():
         meta = json.loads(meta_path.read_text())
         if all(meta.get(k) == v for k, v in stamp.items()):
@@ -307,7 +380,7 @@ def index_pdf(
         wanted = [i for i, text in enumerate(texts, 1) if not text]
     else:
         wanted = []
-    read = ocr_pages(pdf, wanted, lang) if wanted else {}
+    read = ocr_pages(pdf, wanted, lang, engine) if wanted else {}
     for n, text in read.items():
         if text or ocr == "all":
             texts[n - 1] = text
@@ -348,7 +421,7 @@ def make_library() -> None:
         die(f"cannot write the library {LIBRARY} ({e.strerror}). Set PDF_READER_HOME to a folder you can write.")
 
 
-def add(source: str, slug: str | None, title: str | None, ocr: str, lang: str) -> None:
+def add(source: str, slug: str | None, title: str | None, ocr: str, lang: str, engine: str) -> None:
     is_url = re.match(r"https?://", source) is not None
     if is_url:
         name = Path(urllib.parse.unquote(urllib.parse.urlparse(source).path)).stem
@@ -375,14 +448,14 @@ def add(source: str, slug: str | None, title: str | None, ocr: str, lang: str) -
             if not pdf.exists():
                 download(source, pdf)
             name = title or pdf_title(pdf) or name
-        index_pdf(pdf, folder, slug, title or name, source, False, ocr, lang)
+        index_pdf(pdf, folder, slug, title or name, source, False, ocr, lang, engine)
     except BaseException:
         if new:  # a failed first add leaves nothing behind
             shutil.rmtree(folder, ignore_errors=True)
         raise
 
 
-def reindex(only: str | None, force: bool, ocr: str | None, lang: str | None) -> None:
+def reindex(only: str | None, force: bool, ocr: str | None, lang: str | None, engine: str | None) -> None:
     for doc in documents(only):
         pdf = Path(doc.meta["file"])
         if not pdf.exists():
@@ -398,6 +471,7 @@ def reindex(only: str | None, force: bool, ocr: str | None, lang: str | None) ->
             force,
             mode,
             lang or doc.meta.get("ocr_lang", "eng"),
+            engine or doc.meta.get("ocr_engine", "auto"),
         )
 
 
@@ -578,14 +652,17 @@ def main() -> None:
     a.add_argument("source", help="an http(s) URL, a local .pdf file or a file:// link to one")
     a.add_argument("--slug", help="short name for the commands (default: from the file name)")
     a.add_argument("--title", help="title shown in the contents")
-    ocr_help = "OCR with Tesseract: auto = pages without text (default), all = every page, off"
+    ocr_help = "OCR: auto = pages without text (default), all = every page, off"
+    engine_help = "OCR engine: auto = macOS text recognition on a Mac, else Tesseract"
     a.add_argument("--ocr", choices=("auto", "all", "off"), default="auto", help=ocr_help)
-    a.add_argument("--lang", default="eng", help="Tesseract languages, e.g. eng+ron (default eng)")
+    a.add_argument("--lang", default="eng", help="OCR languages, e.g. eng+ron (default eng)")
+    a.add_argument("--engine", choices=("auto", "vision", "tesseract"), default="auto", help=engine_help)
     i = sub.add_parser("index", help="index again after the PDF changed (needs pypdf)")
     i.add_argument("--doc", help="only this PDF (slug)")
     i.add_argument("--force", action="store_true", help="even if the PDF didn't change")
     i.add_argument("--ocr", choices=("auto", "all", "off"), help=ocr_help + "; default: as when added")
-    i.add_argument("--lang", help="Tesseract languages (default: as when added)")
+    i.add_argument("--lang", help="OCR languages (default: as when added)")
+    i.add_argument("--engine", choices=("auto", "vision", "tesseract"), help=engine_help + "; default: as when added")
     sub.add_parser("list", help="the PDFs in the library")
     s = sub.add_parser("search", help="regex search, case-insensitive, with page numbers")
     s.add_argument("pattern")
@@ -610,9 +687,9 @@ def main() -> None:
     args = p.parse_args()
 
     if args.cmd == "add":
-        add(args.source, args.slug, args.title, args.ocr, args.lang)
+        add(args.source, args.slug, args.title, args.ocr, args.lang, args.engine)
     elif args.cmd == "index":
-        reindex(args.doc, args.force, args.ocr, args.lang)
+        reindex(args.doc, args.force, args.ocr, args.lang, args.engine)
     elif args.cmd == "list":
         list_docs()
     elif args.cmd == "search":
