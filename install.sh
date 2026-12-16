@@ -9,6 +9,8 @@
 #                            Claude Code and Kiro, the sync-skills rule for Codex
 #                            and Kiro, and its SessionStart hook for Claude Code
 #                            and Codex
+#   ./install.sh --claude    also update the native install of the command-line Claude Code
+#                            (~/.local/bin/claude), which the Claude app's update doesn't cover
 #
 # A file already in your home folder is never overwritten: if it differs from the
 # repo's, it is renamed to <name>.bak-<date> first. Works with macOS's bash 3.2.
@@ -18,14 +20,16 @@ dry=0
 brew=0
 apps=0
 skills=0
+claude=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) dry=1 ;;
     --brew) brew=1 ;;
     --apps) brew=1 apps=1 ;;
     --skills) skills=1 ;;
+    --claude) claude=1 ;;
     -h | --help)
-      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -192,6 +196,69 @@ PY
       "${convert[@]}" --target "$agent" ${force[@]+"${force[@]}"} --as rule "$tmp/$agent/sync-skills-rule.md"
     fi
   done
+fi
+
+if [ "$claude" = 1 ]; then
+  # Only the native install: ~/.local/bin/claude, a link into ~/.local/share/claude/versions.
+  # The Claude app updates itself and the copy of Claude Code inside it, never this one. Other
+  # installs have their own updater: Homebrew's with brew upgrade, not claude update.
+
+  # Where a chain of links ends, without readlink -f (older macOS lacks it).
+  resolve_link() {
+    local path="$1" to n=0
+    while [ -L "$path" ] && [ "$n" -lt 40 ]; do
+      to="$(readlink "$path")"
+      case "$to" in
+        /*) path="$to" ;;
+        *) path="$(dirname "$path")/$to" ;;
+      esac
+      n=$((n + 1))
+    done
+    echo "$path"
+  }
+
+  # The same path with no "..", "." or linked folders in it, so "bin/../share" compares as
+  # "share". A missing folder leaves the path as it is.
+  physical() {
+    local dir
+    if dir="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)"; then
+      echo "$dir/$(basename "$1")"
+    else
+      echo "$1"
+    fi
+  }
+
+  native="$HOME/.local/bin/claude"
+  native_target=""
+  [ -L "$native" ] && native_target="$(physical "$(resolve_link "$native")")"
+  home="$(cd "$HOME" && pwd -P)"
+  on_path="$(command -v claude 2>/dev/null || true)"
+  case "$native_target" in
+    "$home/.local/share/claude/versions/"*)
+      if [ -f "$native_target" ] && [ -x "$native_target" ]; then
+        echo "update   Claude Code $("$native" --version 2>/dev/null | head -n 1) (~/.local/bin/claude)"
+        run "$native" update
+        if [ -n "$on_path" ] && [ "$on_path" != "$native" ]; then
+          echo "note     the claude on your PATH is $on_path, not this one; it was not updated"
+        fi
+      else
+        echo "skip     Claude Code: ~/.local/bin/claude points to ~${native_target#"$home"}, which is missing."
+        echo "         Install Claude Code again: https://claude.com/claude-code"
+      fi
+      ;;
+    *)
+      if [ -n "$on_path" ]; then
+        echo "skip     Claude Code: $on_path is not the native install."
+        case "$(resolve_link "$on_path")" in
+          */homebrew/* | */Homebrew/* | */Caskroom/* | */Cellar/* | */linuxbrew/*)
+            echo "         It came from Homebrew: brew upgrade --cask claude-code" ;;
+          *) echo "         Update it the way you installed it." ;;
+        esac
+      else
+        echo "skip     Claude Code: not installed (https://claude.com/claude-code)"
+      fi
+      ;;
+  esac
 fi
 
 if [ "${#backups[@]}" -gt 0 ]; then

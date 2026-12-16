@@ -5,6 +5,7 @@ one agent's skills work in the others.
 
 - [Set up a machine](#set-up-a-machine)
 - [Update](#update)
+- [Claude Code: the app and the command line update separately](#claude-code-the-app-and-the-command-line-update-separately)
 - [SessionStart hooks for Claude Code and Codex](#sessionstart-hooks-for-claude-code-and-codex)
 - [`install.sh` options](#installsh-options)
 - [Settings for one machine only](#settings-for-one-machine-only)
@@ -54,6 +55,29 @@ conversion. Claude Code and Codex get [a hook](#sessionstart-hooks-for-claude-co
 model; Codex keeps the rule too until you remove it. See
 [Make agents convert skills on their own](scripts/convert-skill.md#make-agents-convert-skills-on-their-own).
 
+## Claude Code: the app and the command line update separately
+
+```sh
+./install.sh --claude     # or: claude update
+```
+
+`--claude` updates only the native install, `~/.local/bin/claude`. Claude Code installed with Homebrew updates with
+`brew upgrade --cask claude-code` instead, and `--claude` says so and skips it.
+
+This Mac has two copies of Claude Code, and each updates on its own:
+
+| | Where it is | How it updates |
+|---|---|---|
+| **The Claude app** (Claude Desktop, with its Code tab) | `/Applications/Claude.app`. Its Code tab runs a copy of Claude Code that the app keeps inside its own folder. | The app updates itself, and that copy with it. **Check for Updates** in the app covers only these. |
+| **The `claude` command** you type in a terminal (native install) | `~/.local/bin/claude`, a link to `~/.local/share/claude/versions/<version>` | Only by itself: `claude update`, or on its own when auto-updates are on. |
+
+So the app can say *No Update Available* while the `claude` command is months old. Tools that run `claude` from a
+terminal, such as `cprof`, use the command, not the app's copy. `claude --version` shows which version you have.
+
+For the native install, auto-updates are off when `~/.claude.json` has `"autoUpdates": false`, or when
+`DISABLE_AUTOUPDATER` is set; then only `claude update` updates it. It keeps earlier versions in
+`~/.local/share/claude/versions`.
+
 ## SessionStart hooks for Claude Code and Codex
 
 `./install.sh --skills` adds a `SessionStart` hook that runs
@@ -97,6 +121,7 @@ How the hook differs from the rule, in detail:
 | `--brew` | Also installs Homebrew if it is missing, then the command-line tools in [`Brewfile`](Brewfile). |
 | `--apps` | Also the apps in [`Brewfile.apps`](Brewfile.apps). macOS only; implies `--brew`. |
 | `--skills` | Also installs or updates the skills for Codex, Claude Code and Kiro, the sync-skills rule for Codex and Kiro, and its `SessionStart` hook for Claude Code and Codex (see [Update](#update)). Needs Python 3.9+. |
+| `--claude` | Also updates the native install of the command-line Claude Code, `~/.local/bin/claude`, with `claude update`; a Homebrew install is skipped, with the `brew upgrade` to use (see [above](#claude-code-the-app-and-the-command-line-update-separately)). The Claude app updates itself. |
 | `--help` | Lists the options. |
 
 Running it again is safe: links already in place are left alone. A file in your home folder that differs from the
