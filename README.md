@@ -5,7 +5,7 @@ one agent's skills work in the others.
 
 - [Set up a machine](#set-up-a-machine)
 - [Update](#update)
-- [Claude Code's SessionStart hook](#claude-codes-sessionstart-hook)
+- [SessionStart hooks for Claude Code and Codex](#sessionstart-hooks-for-claude-code-and-codex)
 - [`install.sh` options](#installsh-options)
 - [Settings for one machine only](#settings-for-one-machine-only)
 - [Secrets](#secrets)
@@ -29,7 +29,7 @@ Add `--brew` or `--apps` on a new Mac (see [options](#installsh-options)).
 
 The files in your home folder become links to the clone, so keep the clone where it is. If you move it, run
 `./install.sh --skills` again from its new place: the old links are renamed to `<name>.bak-<date>` and new ones are
-made, and the skill links and Claude Code's hook get the new path.
+made, and the skill links and the hooks get the new path (trust Codex's hook again).
 
 ## Update
 
@@ -49,30 +49,44 @@ installs what converts a project's skills for each agent (see below):
   `~/.kiro/skills` yourself.
 
 Skills of a project, in its own `.agents/skills`, `.claude/skills` or `.kiro/skills` folder, are converted when a
-session starts. Codex and Kiro get the [sync-skills rule](scripts/sync-skills-rule.md), which tells the agent to run
-the conversion. Claude Code gets [a hook](#claude-codes-sessionstart-hook) that runs it without the model. See
+session starts. Kiro gets the [sync-skills rule](scripts/sync-skills-rule.md), which tells the agent to run the
+conversion. Claude Code and Codex get [a hook](#sessionstart-hooks-for-claude-code-and-codex) that runs it without the
+model; Codex keeps the rule too until you remove it. See
 [Make agents convert skills on their own](scripts/convert-skill.md#make-agents-convert-skills-on-their-own).
 
-## Claude Code's SessionStart hook
+## SessionStart hooks for Claude Code and Codex
 
-`./install.sh --skills` changes two files in `~/.claude` (or `$CLAUDE_CONFIG_DIR`):
+`./install.sh --skills` adds a `SessionStart` hook that runs
+[`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py) from the clone. When a session starts in a project that has
+another agent's skills, the hook makes them available to the agent, using the clone's `convert-skill.py`, so nothing is
+downloaded. Claude Code runs it without asking. Codex runs a new or changed hook only after you trust it (see below),
+and from then on without asking. The hook works from the project's Git root, so a session opened in a sub-folder finds
+the skills too. It is silent unless it added or refreshed a skill, or failed; then you see the lines, and the model gets
+them too. A skill added this way may load only in the next session.
 
-- **`settings.json`** gets a `SessionStart` hook that runs [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py)
-  from the clone. Your other settings are kept; a second run reports `ok`.
+**Claude Code**, in `~/.claude` (or `$CLAUDE_CONFIG_DIR`):
+
+- **`settings.json`** gets the hook. Your other settings are kept; a second run reports `ok`.
 - **`CLAUDE.md`** loses the sync-skills rule's block, which the hook replaces. When the block was all the file held,
   the file is deleted.
-
-When a session starts in a project that has another agent's skills, the hook makes them available in
-`.claude/skills`, using the clone's `convert-skill.py`: no download, no approval, and no rule in every session's
-context. It is silent unless it added or refreshed a skill, or failed; then Claude Code shows you the lines, and the
-model gets them too. A skill added this way may load only in the next session.
-
 - **Check it:** `/hooks`, in Claude Code in a terminal, lists it.
 - **Turn it off:** delete the `SessionStart` entry whose command names `sync-skills-hook.py` from `settings.json`.
   `./install.sh --skills` adds it back.
 
-How it differs from the rule, in detail:
-[Claude Code: a hook instead of the rule](scripts/convert-skill.md#claude-code-a-hook-instead-of-the-rule).
+**Codex**, in `~/.codex` (or `$CODEX_HOME`):
+
+- **`hooks.json`** gets the hook. Codex runs it only once you trust it: `/hooks` in Codex, or **Settings > Hooks** in
+  the app. A changed hook needs trusting again, for example after you move the clone.
+- **`AGENTS.md`** keeps the sync-skills rule's block, so skills are still converted before you trust the hook. Once a
+  fresh session shows the hook converting skills, delete the block (from `<!-- BEGIN converted-rule:
+  sync-skills-rule` to its `END` line). Later runs of `./install.sh --skills` leave it out.
+- **Turn it off:** delete the `SessionStart` entry whose command names `sync-skills-hook.py` from `hooks.json`. The
+  next `./install.sh --skills` adds the hook and the rule back.
+
+Kiro keeps the rule: the Kiro IDE has no user-level hooks.
+
+How the hook differs from the rule, in detail:
+[Claude Code and Codex: a hook instead of the rule](scripts/convert-skill.md#claude-code-and-codex-a-hook-instead-of-the-rule).
 
 ## `install.sh` options
 
@@ -82,7 +96,7 @@ How it differs from the rule, in detail:
 | `--dry-run` | Says what it would do and changes nothing. Combines with the others. |
 | `--brew` | Also installs Homebrew if it is missing, then the command-line tools in [`Brewfile`](Brewfile). |
 | `--apps` | Also the apps in [`Brewfile.apps`](Brewfile.apps). macOS only; implies `--brew`. |
-| `--skills` | Also installs or updates the skills for Codex, Claude Code and Kiro, the sync-skills rule for Codex and Kiro, and its `SessionStart` hook for Claude Code (see [Update](#update)). Needs Python 3.9+. |
+| `--skills` | Also installs or updates the skills for Codex, Claude Code and Kiro, the sync-skills rule for Codex and Kiro, and its `SessionStart` hook for Claude Code and Codex (see [Update](#update)). Needs Python 3.9+. |
 | `--help` | Lists the options. |
 
 Running it again is safe: links already in place are left alone. A file in your home folder that differs from the
@@ -144,7 +158,7 @@ secret-rm OPENAI_API_KEY
 | [`skills/`](skills/README.md) | Skills for every agent: `document-reader` and `leftover-cleaner`. |
 | [`scripts/convert-skill.py`](scripts/convert-skill.py) | Makes one agent's skills and rules available to another. Python 3.9+, no dependencies. |
 | [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The rule that makes Codex and Kiro run `convert-skill.py --sync` once per session. |
-| [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py) | The same for Claude Code, as a `SessionStart` hook. Python 3.9+, no dependencies. |
+| [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py) | The same for Claude Code and Codex, as a `SessionStart` hook. Python 3.9+, no dependencies. Tests in [`scripts/tests/`](scripts/tests/test_sync_skills_hook.py). |
 | [`ruff.toml`](ruff.toml) | Lint settings for the Python scripts. |
 
 ## Skills for coding agents
@@ -156,13 +170,14 @@ secret-rm OPENAI_API_KEY
 | [`skills/leftover-cleaner/SKILL.md`](skills/leftover-cleaner/SKILL.md) | Freeing disk space from `node_modules`, build folders, caches and containers; its commands and tests. |
 | [`scripts/convert-skill.md`](scripts/convert-skill.md) | Every option of `convert-skill.py`: converting a project, running it from GitHub without a clone, what to commit. |
 | [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The command Codex and Kiro run, Windows included. |
-| [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py) | What Claude Code's hook does; its docstring lists its two commands. |
+| [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py) | What the hook does for Claude Code and Codex; its docstring lists its commands. |
 
 ## Checks before a commit
 
 ```sh
 uvx ruff check .
 uvx ruff format --check .
+python3 -I -m unittest discover -s scripts/tests
 ./install.sh --dry-run --skills
 ```
 

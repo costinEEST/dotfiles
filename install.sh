@@ -8,6 +8,7 @@
 #   ./install.sh --skills    also install or update this repo's skills for Codex,
 #                            Claude Code and Kiro, the sync-skills rule for Codex
 #                            and Kiro, and its SessionStart hook for Claude Code
+#                            and Codex
 #
 # A file already in your home folder is never overwritten: if it differs from the
 # repo's, it is renamed to <name>.bak-<date> first. Works with macOS's bash 3.2.
@@ -178,11 +179,15 @@ PY
     [ "$agent" = kiro ] && force=(--force)
     echo "skills   for $agent"
     "${convert[@]}" --target "$agent" ${force[@]+"${force[@]}"} "${skill_dirs[@]}"
+    dry_flag=()
+    [ "$dry" = 1 ] && dry_flag=(--dry-run)
     if [ "$agent" = claude ]; then
       # Claude Code runs the same sync as a SessionStart hook, so it needs no rule.
-      dry_flag=()
-      [ "$dry" = 1 ] && dry_flag=(--dry-run)
       python3 "$repo/scripts/sync-skills-hook.py" install ${dry_flag[@]+"${dry_flag[@]}"}
+    elif [ "$agent" = codex ]; then
+      # Codex gets the hook too, but runs it only once trusted, so the rule stays until you remove it.
+      python3 "$repo/scripts/sync-skills-hook.py" install codex "$tmp/codex/sync-skills-rule.md" \
+        ${dry_flag[@]+"${dry_flag[@]}"}
     else
       "${convert[@]}" --target "$agent" ${force[@]+"${force[@]}"} --as rule "$tmp/$agent/sync-skills-rule.md"
     fi
