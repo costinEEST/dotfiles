@@ -8,6 +8,7 @@ one agent's skills work in the others.
 - [Claude Code's SessionStart hook](#claude-codes-sessionstart-hook)
 - [`install.sh` options](#installsh-options)
 - [Settings for one machine only](#settings-for-one-machine-only)
+- [Secrets](#secrets)
 - [What is in the repository](#what-is-in-the-repository)
 - [Skills for coding agents](#skills-for-coding-agents)
 - [Checks before a commit](#checks-before-a-commit)
@@ -97,6 +98,37 @@ Lines that belong to one machine go in `~/.zshrc.local`, which `.zshrc` loads an
 Installers such as nvm, acme.sh and Kiro append to `~/.zshrc`. That file is a link into the repository, so their lines
 show up in `git status`: move them to `~/.zshrc.local`.
 
+## Secrets
+
+Don't `export` API keys or tokens in `~/.zshrc.local` or anywhere else. Every process the shell starts can read
+exported variables, including a malicious package's install script
+([why](https://hugovk.dev/blog/2025/secrets-in-env-vars/)). On macOS, [`.zsh/secrets.zsh`](.zsh/secrets.zsh) keeps
+them in the login Keychain and gives each one only to the command that needs it:
+
+```sh
+secret-add OPENAI_API_KEY                     # prompts for the value, twice
+pbpaste | secret-add OPENAI_API_KEY           # or takes it from a pipe
+with-secrets OPENAI_API_KEY -- llm "hello"    # set for this command only
+with-secrets AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY -- aws s3 ls
+secret-list                                   # names only, never values
+secret-rm OPENAI_API_KEY
+```
+
+- **A secret `secret-add` creates makes macOS ask you each time it is read.** Click **Allow**, not **Always
+  Allow**: Always Allow lets the `security` command read it without asking from then on, and any program running as
+  you can run `security`.
+- `secret-add --no-confirm NAME` creates a secret that is read without asking. It is weaker: a program running as
+  you can read it if it knows the name, and `secret-list` shows the names. Only a program that reads its own
+  environment misses it.
+- `secret-add` on an existing name changes the value in place. It refuses an empty value, a value of more than one
+  line and one over about 3,900 bytes, and then keeps the old one. It keeps the item's access setting too. **`secret-list` marks each secret that is read
+  without asking**, whether from `--no-confirm` or an Always Allow click. To make one ask again, `secret-rm` it and
+  `secret-add` it.
+- **The command's child processes get the secret too.** A command that runs other people's code, such as
+  `npm install` or `npm publish` with lifecycle scripts, hands the secret to that code. When a tool can keep its own
+  credential, as `gh auth login` and `npm login` do, use that instead.
+- A secret you exported before is still in shells that are already open. Open a new terminal after you move it.
+
 ## What is in the repository
 
 | Path | What it is |
@@ -105,6 +137,7 @@ show up in `git status`: move them to `~/.zshrc.local`.
 | [`.zprofile`](.zprofile) | Login shells: Homebrew, then [`.zsh/env.zsh`](.zsh/env.zsh) (LLVM, Java 25, labctl, `PATH` order). |
 | [`.zshrc`](.zshrc) | Interactive shells: the modules in [`.zsh/`](.zsh), then `~/.zshrc.local`. |
 | [`.zsh/functions.zsh`](.zsh/functions.zsh) | `tree`, with a `find` fallback when tree isn't installed. |
+| [`.zsh/secrets.zsh`](.zsh/secrets.zsh) | `secret-add`, `with-secrets` and friends: [secrets](#secrets) from the macOS Keychain, never exported. |
 | [`.zsh/completions.zsh`](.zsh/completions.zsh) | zsh completion, and labctl's when it is installed. |
 | [`Brewfile`](Brewfile), [`Brewfile.apps`](Brewfile.apps) | Command-line tools and apps for `--brew` and `--apps`. |
 | [`install.sh`](install.sh) | The installer above. |

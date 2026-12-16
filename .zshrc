@@ -1,5 +1,5 @@
 # Load interactive modules
-for module in completions functions aliases prompt tools; do
+for module in completions functions secrets aliases prompt tools; do
   [ -f ~/.zsh/$module.zsh ] && source ~/.zsh/$module.zsh
 done
 unset module
