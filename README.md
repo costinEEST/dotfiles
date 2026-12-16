@@ -6,6 +6,7 @@ one agent's skills work in the others.
 - [Set up a machine](#set-up-a-machine)
 - [Update](#update)
 - [Claude Code: the app and the command line update separately](#claude-code-the-app-and-the-command-line-update-separately)
+- [Separate Claude Code profiles: `claude-as`](#separate-claude-code-profiles-claude-as)
 - [SessionStart hooks for Claude Code and Codex](#sessionstart-hooks-for-claude-code-and-codex)
 - [`install.sh` options](#installsh-options)
 - [Settings for one machine only](#settings-for-one-machine-only)
@@ -77,6 +78,37 @@ terminal, such as `cprof`, use the command, not the app's copy. `claude --versio
 For the native install, auto-updates are off when `~/.claude.json` has `"autoUpdates": false`, or when
 `DISABLE_AUTOUPDATER` is set; then only `claude update` updates it. It keeps earlier versions in
 `~/.local/share/claude/versions`.
+
+## Separate Claude Code profiles: `claude-as`
+
+`claude-as NAME` runs Claude Code as a profile of its own: its own sign-in, settings, `CLAUDE.md`, skills, hooks,
+plugins, history and MCP servers. Plain `claude` stays your main setup in `~/.claude`.
+
+```sh
+claude-as work auth login                # sign the profile in (made on first use)
+claude-as work auth status --json        # check who it is signed in as
+claude-as work                           # start Claude Code as work
+claude-as work --resume                  # everything after the name goes to claude unchanged
+claude-as                                # list the profiles
+```
+
+- **Where a profile lives:** `~/.claude-profiles/NAME/cli`, private to you (`700`). `CLAUDE_AS_HOME` moves the
+  parent folder. Names are `a-z`, `0-9`, `-` and `_`, at most 32 characters; `default` is refused. A folder made
+  earlier that others can open is refused, with the `chmod 700` that fixes it.
+- **Nothing is shared.** A new profile is empty: nothing is linked to or copied from `~/.claude`. `claude-as`
+  refuses a profile folder that is a link, and a profile with a link anywhere inside it into `~/.claude`, to
+  `~/.claude.json`, or to a folder above them such as your home folder; when `~/.claude` is itself a link, where it
+  leads counts too. It doesn't look inside linked folders.
+  To start a profile with your `CLAUDE.md`, copy it, so a change in one can't reach the other:
+  `cp ~/.claude/CLAUDE.md ~/.claude-profiles/work/cli/`.
+- **Sign-in:** Claude Code keeps each folder's sign-in apart in the Keychain. `ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` are left out of the command, since any of them would replace
+  the profile's sign-in. `auth` needs a recent Claude Code: see [above](#claude-code-the-app-and-the-command-line-update-separately).
+- **Always name the profile.** Nothing picks one for you from a folder or a variable.
+- **Remove a profile:** `claude-as work auth logout`, then check that `claude-as work auth status --json` says
+  `"loggedIn": false` before you delete `~/.claude-profiles/work`. A folder deleted while signed in leaves its sign-in
+  in the Keychain.
+- Claude Desktop is not covered: it keeps one account.
 
 ## SessionStart hooks for Claude Code and Codex
 
@@ -175,7 +207,7 @@ secret-rm OPENAI_API_KEY
 | [`.zshenv`](.zshenv) | Every shell: Rust's environment, `~/.local/bin` on the `PATH`, telemetry opt-out. |
 | [`.zprofile`](.zprofile) | Login shells: Homebrew, then [`.zsh/env.zsh`](.zsh/env.zsh) (LLVM, Java 25, labctl, `PATH` order). |
 | [`.zshrc`](.zshrc) | Interactive shells: the modules in [`.zsh/`](.zsh), then `~/.zshrc.local`. |
-| [`.zsh/functions.zsh`](.zsh/functions.zsh) | `tree`, with a `find` fallback when tree isn't installed. |
+| [`.zsh/functions.zsh`](.zsh/functions.zsh) | `tree`, with a `find` fallback when tree isn't installed; [`claude-as`](#separate-claude-code-profiles-claude-as). |
 | [`.zsh/secrets.zsh`](.zsh/secrets.zsh) | `secret-add`, `with-secrets` and friends: [secrets](#secrets) from the macOS Keychain, never exported. |
 | [`.zsh/completions.zsh`](.zsh/completions.zsh) | zsh completion, and labctl's when it is installed. |
 | [`Brewfile`](Brewfile), [`Brewfile.apps`](Brewfile.apps) | Command-line tools and apps for `--brew` and `--apps`. |
@@ -184,6 +216,7 @@ secret-rm OPENAI_API_KEY
 | [`scripts/convert-skill.py`](scripts/convert-skill.py) | Makes one agent's skills and rules available to another. Python 3.9+, no dependencies. |
 | [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The rule that makes Codex and Kiro run `convert-skill.py --sync` once per session. |
 | [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py) | The same for Claude Code and Codex, as a `SessionStart` hook. Python 3.9+, no dependencies. Tests in [`scripts/tests/`](scripts/tests/test_sync_skills_hook.py). |
+| [`scripts/tests/test_claude_as.py`](scripts/tests/test_claude_as.py) | Tests for `claude-as`, with a fake `claude` in a temporary home folder. |
 | [`ruff.toml`](ruff.toml) | Lint settings for the Python scripts. |
 
 ## Skills for coding agents
