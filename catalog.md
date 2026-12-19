@@ -12,6 +12,18 @@ External skills, MCP servers, tools and agent harnesses, and when each is worth 
 
 ## Skills
 
+### [find-skills](https://github.com/vercel-labs/skills/tree/main/skills/find-skills)
+
+Teaches an agent to search [skills.sh](https://skills.sh/) for a skill that fits the task, and to install it with the
+`npx skills` command.
+
+- **Use when:** looking for an existing skill, or giving an agent an ability it lacks and will need again. Not as a
+  first step in ordinary tasks.
+- **Status:** Using
+- **Works with:** Codex, Claude Code. Kiro needs a real copy of the skill folder, because it ignores linked skills.
+- **Limitations:** it judges a skill by installs, stars and publisher, not by what it says. Read a skill before
+  installing it: the install command it suggests has `-y`, which skips the confirmation.
+
 ### [modern-web-guidance](https://github.com/GoogleChrome/modern-web-guidance)
 
 Searchable guides to current web platform features, so that agents don't fall back on older patterns.
@@ -35,6 +47,20 @@ Checks agent skills for quality, security and compatibility, and compares an age
 - **Status:** Rejected for personal skills
 - **Why:** it adds little to the checks already used here. See the [evaluation](skills/README.md#writing-a-skill-jev-to-design-osmani-to-audit).
 - **Last reviewed:** 2026-12-14
+
+### [Rex](https://www.superlogical.com/rex)
+
+A terminal app whose sessions run on a server, so they outlast the window and open from other devices. Its `rex`
+command and agent skill let agents open tabs, run commands and read the output.
+
+- **Use when:** running several agents or long jobs side by side, or picking up the same session from another device.
+- **Status:** Evaluating
+- **Works with:** Codex and Claude Code, through [its own skill](https://www.superlogical.com/rex/docs/automate/agent-skill).
+  Its setup doesn't cover Kiro, which can follow the guide that `rex skill show` prints.
+- **Limitations:** an agent that can run `rex` can read and type in the other Rex terminals it can reach, not only its
+  own. Rex puts `rex` on the `PATH` only in the terminals it opens, so start the agent in one of them.
+- **Install:** [Rex's instructions](https://www.superlogical.com/rex/docs/installation). The Mac app needs macOS 15 or
+  later.
 
 ## Agent harnesses
 
@@ -68,6 +94,7 @@ Add these only when they say something:
 - **Limitations:** what would change the decision to use it.
 - **Why:** the reason for the status. Always give one for a rejected project.
 - **Instead of:** the alternatives, and why this one wins, when several entries solve the same problem.
+- **Install:** a link to the project's instructions, when the main link doesn't lead straight to them.
 - **Last reviewed:** `YYYY-MM-DD`, the last time you really evaluated it, not the last edit.
 
 Link to the project's own install instructions and to longer notes in this repository instead of copying them.
