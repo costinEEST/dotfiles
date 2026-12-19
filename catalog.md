@@ -39,6 +39,23 @@ None yet.
 
 ## Tools
 
+### [agent-memory](https://github.com/DanielCauser/agent-memory)
+
+Collects lasting lessons from past coding-agent sessions, once a day, into one local vault of Markdown notes. Agents
+look notes up with its `pkm` command.
+
+- **Use when:** repeating the same corrections, preferences or environment details to different agents or in different
+  projects.
+- **Status:** To explore
+- **Works with:** Claude Code. Codex too, but its author hasn't tested that on a live install. Kiro isn't supported: it
+  could look notes up with `pkm`, but its sessions aren't collected.
+- **Limitations:** first published in December 2026. A model reads what you and the agent wrote in each session, and
+  secrets are filtered only from what it returns, so use a local model or one you trust with that text. The vault also
+  keeps raw sessions, so keep it out of this repository. Needs Python 3.11 or later and Git; no Windows.
+- **Install:** [setup guide](https://github.com/DanielCauser/agent-memory/blob/main/docs/AGENT-SETUP.md), written for an
+  agent to follow.
+- **Source:** [the author's announcement](https://www.linkedin.com/posts/daniel-causer-1837a330_i-use-claude-code-every-day-and-i-think-its-share-7538679118620655616-zO_T).
+
 ### [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator)
 
 Checks agent skills for quality, security and compatibility, and compares an agent's results with and without a skill.
@@ -95,6 +112,7 @@ Add these only when they say something:
 - **Why:** the reason for the status. Always give one for a rejected project.
 - **Instead of:** the alternatives, and why this one wins, when several entries solve the same problem.
 - **Install:** a link to the project's instructions, when the main link doesn't lead straight to them.
+- **Source:** an announcement or article that says more than the project's own page.
 - **Last reviewed:** `YYYY-MM-DD`, the last time you really evaluated it, not the last edit.
 
 Link to the project's own install instructions and to longer notes in this repository instead of copying them.
