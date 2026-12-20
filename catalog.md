@@ -46,7 +46,9 @@ look notes up with its `pkm` command.
 
 - **Use when:** repeating the same corrections, preferences or environment details to different agents or in different
   projects.
-- **Status:** To explore
+- **Status:** Rejected
+- **Why:** set up for Claude Code, then removed before its first run. That run would have sent recent sessions from every
+  supported agent it found to one model, unscanned for secrets, with no setting to leave an agent out.
 - **Works with:** Claude Code. Codex too, but its author hasn't tested that on a live install. Kiro isn't supported: it
   could look notes up with `pkm`, but its sessions aren't collected.
 - **Limitations:** first published in December 2026. A model reads what you and the agent wrote in each session, and
@@ -55,6 +57,7 @@ look notes up with its `pkm` command.
 - **Install:** [setup guide](https://github.com/DanielCauser/agent-memory/blob/main/docs/AGENT-SETUP.md), written for an
   agent to follow.
 - **Source:** [the author's announcement](https://www.linkedin.com/posts/daniel-causer-1837a330_i-use-claude-code-every-day-and-i-think-its-share-7538679118620655616-zO_T).
+- **Last reviewed:** 2026-12-20
 
 ### [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator)
 
