@@ -6,9 +6,9 @@
 #   ./install.sh --brew      also install Homebrew if missing, then the Brewfile
 #   ./install.sh --apps      also the apps in Brewfile.apps (macOS; implies --brew)
 #   ./install.sh --skills    also install or update this repo's skills for Codex,
-#                            Claude Code and Kiro, the sync-skills rule for Codex
-#                            and Kiro, and its SessionStart hook for Claude Code
-#                            and Codex
+#                            Claude Code and Kiro, the documents rule for all
+#                            three, the sync-skills rule for Codex and Kiro, and
+#                            its SessionStart hook for Claude Code and Codex
 #   ./install.sh --claude    also update the native install of the command-line Claude Code
 #                            (~/.local/bin/claude), which the Claude app's update doesn't cover
 #
@@ -195,6 +195,8 @@ PY
     else
       "${convert[@]}" --target "$agent" ${force[@]+"${force[@]}"} --as rule "$tmp/$agent/sync-skills-rule.md"
     fi
+    # After the hook's install, which may delete a CLAUDE.md that held only the sync-skills rule.
+    "${convert[@]}" --target "$agent" ${force[@]+"${force[@]}"} --as rule "$repo/scripts/documents-rule.md"
   done
 fi
 
