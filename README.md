@@ -213,7 +213,7 @@ secret-rm OPENAI_API_KEY
 | [`Brewfile`](Brewfile), [`Brewfile.apps`](Brewfile.apps) | Command-line tools and apps for `--brew` and `--apps`. |
 | [`install.sh`](install.sh) | The installer above. |
 | [`skills/`](skills/README.md) | Skills for every agent: `document-reader` and `leftover-cleaner`. |
-| [`catalog.md`](catalog.md) | External skills, MCP servers, tools and agent harnesses, and when to use each. |
+| [`catalog.md`](catalog.md) | External skills, MCP servers, tools, agents and harnesses, and when to use each. |
 | [`scripts/convert-skill.py`](scripts/convert-skill.py) | Makes one agent's skills and rules available to another. Python 3.9+, no dependencies. |
 | [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The rule that makes Codex and Kiro run `convert-skill.py --sync` once per session. |
 | [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py) | The same for Claude Code and Codex, as a `SessionStart` hook. Python 3.9+, no dependencies. Tests in [`scripts/tests/`](scripts/tests/test_sync_skills_hook.py). |
@@ -225,7 +225,7 @@ secret-rm OPENAI_API_KEY
 | Document | Read it for |
 |---|---|
 | [`skills/README.md`](skills/README.md) | What each skill does and needs, and how to write a skill. |
-| [`catalog.md`](catalog.md) | Choosing an external skill, MCP server, tool or harness: what each is for, and what was rejected and why. |
+| [`catalog.md`](catalog.md) | Choosing an external skill, MCP server, tool, agent or harness: what each is for, and what was rejected and why. |
 | [`skills/document-reader/SKILL.md`](skills/document-reader/SKILL.md) | Reading long PDFs, e-books, Word, PowerPoint and LaTeX files a part at a time. |
 | [`skills/leftover-cleaner/SKILL.md`](skills/leftover-cleaner/SKILL.md) | Freeing disk space from `node_modules`, build folders, caches and containers; its commands and tests. |
 | [`scripts/convert-skill.md`](scripts/convert-skill.md) | Every option of `convert-skill.py`: converting a project, running it from GitHub without a clone, what to commit. |

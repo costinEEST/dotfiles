@@ -1,13 +1,13 @@
 # Catalog
 
-External skills, MCP servers, tools and agent harnesses, and when each is worth using. The skills written here are in
+External skills, MCP servers, tools, agents and harnesses, and when each is worth using. The skills written here are in
 [`skills/`](skills/README.md); what `install.sh` installs is in [`Brewfile`](Brewfile) and
 [`Brewfile.apps`](Brewfile.apps).
 
 - [Skills](#skills)
 - [MCP servers](#mcp-servers)
 - [Tools](#tools)
-- [Agent harnesses](#agent-harnesses)
+- [Agents and harnesses](#agents-and-harnesses)
 - [Adding an entry](#adding-an-entry)
 
 ## Skills
@@ -82,9 +82,27 @@ command and agent skill let agents open tabs, run commands and read the output.
 - **Install:** [Rex's instructions](https://www.superlogical.com/rex/docs/installation). The Mac app needs macOS 15 or
   later.
 
-## Agent harnesses
+## Agents and harnesses
 
-None yet.
+Complete agents, and the harnesses that run a model in a loop with tools.
+
+### [android_agent](https://github.com/fetidness/android_agent)
+
+An autonomous agent that runs as an app on an Android phone, without root. It controls the phone through ADB and
+Android's own services, and has a Debian system, compilers and local speech recognition on board. By default it
+also keeps a memory of lasting facts between sessions and writes its own skills from longer tasks.
+
+- **Use when:** an agent should operate a spare Android phone itself: its apps, settings, sensors and camera.
+- **Status:** To explore
+- **Works with:** DeepSeek's API only, with your own key. It's separate from Codex, Claude Code and Kiro.
+- **Limitations:** can't be installed or built from the repository alone: the 2.4 GB app isn't public, and access is by
+  request in a GitHub issue. Setup won't start without access to the camera, microphone, location, contacts, photos,
+  notifications and all files, and the app also asks for SMS, calls and calendar. Voice audio stays on the phone, but
+  prompts and tool results go to DeepSeek, with only text that looks like a credential masked. Its default safe mode
+  refuses the most destructive commands, but runs other risky ones with only a warning. The author advises a dedicated
+  phone and no system updates. The repository has no license.
+- **Source:** [the author's announcement](https://www.facebook.com/groups/linuxRO/permalink/29823946277235490), in
+  Romanian.
 
 ## Adding an entry
 
