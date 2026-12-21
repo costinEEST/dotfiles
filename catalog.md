@@ -41,7 +41,7 @@ Lets an agent drive and inspect its own Chrome or Edge window through DevTools: 
 scripts, read the console and network requests, and record performance traces.
 
 - **Use when:** checking a web page or local site in a real browser, or debugging what it logs, requests or renders.
-- **Status:** Using, with Microsoft Edge: Codex and Kiro share the default profile, Claude Code runs `--isolated`.
+- **Status:** Using, with Microsoft Edge: Codex with the default profile, Claude Code and Kiro with `--isolated`.
 - **Limitations:** its default browser profile is persistent and holds one browser at a time, so a second client, or a
   leftover browser from an earlier session, fails with "The browser is already running". Give each further client
   `--isolated` or its own `--userDataDir`. That browser has none of your own sign-ins. `chrome-devtools-mcp@latest`
