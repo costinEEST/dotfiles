@@ -217,7 +217,7 @@ secret-rm OPENAI_API_KEY
 | [`.zsh/completions.zsh`](.zsh/completions.zsh) | zsh completion, and labctl's when it is installed. |
 | [`Brewfile`](Brewfile), [`Brewfile.apps`](Brewfile.apps) | Command-line tools and apps for `--brew` and `--apps`. |
 | [`install.sh`](install.sh) | The installer above. |
-| [`skills/`](skills/README.md) | Skills for every agent: `document-reader` and `leftover-cleaner`. |
+| [`skills/`](skills/README.md) | Skills for every agent: `document-reader`, `leftover-cleaner` and `troubleshoot-chrome-mcp`. |
 | [`catalog.md`](catalog.md) | External skills, MCP servers, tools, agents and harnesses, and when to use each. |
 | [`scripts/convert-skill.py`](scripts/convert-skill.py) | Makes one agent's skills and rules available to another. Python 3.9+, no dependencies. |
 | [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The rule that makes Codex and Kiro run `convert-skill.py --sync` once per session. |
@@ -234,6 +234,7 @@ secret-rm OPENAI_API_KEY
 | [`catalog.md`](catalog.md) | Choosing an external skill, MCP server, tool, agent or harness: what each is for, and what was rejected and why. |
 | [`skills/document-reader/SKILL.md`](skills/document-reader/SKILL.md) | Reading long PDFs, e-books, Word, PowerPoint and LaTeX files a part at a time. |
 | [`skills/leftover-cleaner/SKILL.md`](skills/leftover-cleaner/SKILL.md) | Freeing disk space from `node_modules`, build folders, caches and containers; its commands and tests. |
+| [`skills/troubleshoot-chrome-mcp/SKILL.md`](skills/troubleshoot-chrome-mcp/SKILL.md) | Recovering Chrome DevTools MCP from profile locks, stale browser processes and related connection failures. |
 | [`scripts/convert-skill.md`](scripts/convert-skill.md) | Every option of `convert-skill.py`: converting a project, running it from GitHub without a clone, what to commit. |
 | [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The command Codex and Kiro run, Windows included. |
 | [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py) | What the hook does for Claude Code and Codex; its docstring lists its commands. |

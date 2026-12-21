@@ -1,0 +1,5 @@
+# Codex reads this file; other agents ignore it.
+interface:
+  display_name: "Troubleshoot Chrome MCP"
+  short_description: "Fix Chrome DevTools MCP: locked profile, stale browser processes, setup"
+  default_prompt: "Use $troubleshoot-chrome-mcp to fix the Chrome DevTools MCP connection."

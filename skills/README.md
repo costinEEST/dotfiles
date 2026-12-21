@@ -4,6 +4,7 @@
 |---|---|
 | [`document-reader`](document-reader/SKILL.md) | Reads long documents a part at a time: PDF (scans too, with OCR), EPUB, MOBI/AZW3, Word (.docx, .doc), PowerPoint (.pptx) and LaTeX. Downloads or takes a file, indexes one text file per page, slide or part, searches, shows text with the numbers to cite, renders a page or slide as an image, saves the pictures, keeps it for later questions. Script: [`document-reader/scripts/docread.py`](document-reader/scripts/docread.py), one reader per format in [`readers/`](document-reader/scripts/readers/). Was `pdf-reader`. |
 | [`leftover-cleaner`](leftover-cleaner/SKILL.md) | Finds development leftovers (node_modules, virtual environments, build folders, package caches, Xcode data, Docker/Podman/nerdctl images, containers and volumes, Ollama models, `.document-reader/` and other per-project tool folders) and removes the ones you choose on an accessible local page: to the Trash by default, with the tools' own commands for containers, models and indexed caches. Scanner: Python's `os.scandir` in threads, no install. Script: [`leftover-cleaner/scripts/leftovers.py`](leftover-cleaner/scripts/leftovers.py). Tested on macOS and on Linux (in a container); not yet on Windows. |
+| [`troubleshoot-chrome-mcp`](troubleshoot-chrome-mcp/SKILL.md) | Recovers Chrome DevTools MCP from a locked browser profile, stale Chrome or Edge processes, script-path restrictions and local-server startup failures. Includes safe process inspection and retry commands. |
 
 - [Install a skill for every agent](#install-a-skill-for-every-agent)
 - [Writing a skill: Jev to design, Osmani to audit](#writing-a-skill-jev-to-design-osmani-to-audit)
@@ -15,6 +16,42 @@ The folders here are the originals. `./install.sh --skills`, from the root of th
 user level, so they work in every project: Codex and Claude Code get a symlink to this folder, Kiro a copy (it ignores
 symlinked skills). After a change to a skill, Codex and Claude Code see it at once through the link; run the command
 again to refresh Kiro's copy. See [Update](../README.md#update).
+
+| Local agent | User-level folder |
+|---|---|
+| Codex | `~/.agents/skills/` |
+| Claude Code | `~/.claude/skills/` (or `$CLAUDE_CONFIG_DIR/skills/`) |
+| Kiro | `~/.kiro/skills/` |
+
+These locations make each skill available across local projects. Agents select the skill when its name or description
+matches a task. Open a new session if a newly installed skill does not appear, or invoke it by name when troubleshooting.
+Kiro custom agents may require adding the global skill to their resources. Cloud sessions have separate skill settings.
+
+To install a single skill from the dotfiles root on macOS/Linux:
+
+```sh
+for agent in codex claude kiro; do
+  python3 scripts/convert-skill.py --global --target "$agent" skills/troubleshoot-chrome-mcp
+done
+```
+
+On Windows, run from the cloned dotfiles root in PowerShell, with Python 3.9+:
+
+```powershell
+foreach ($agent in 'codex', 'claude', 'kiro') {
+  py -3 scripts/convert-skill.py --global --target $agent skills/troubleshoot-chrome-mcp
+  if ($LASTEXITCODE -ne 0) { throw "Skill installation failed for $agent" }
+}
+```
+
+The converter can fall back to ordinary copies when symlinks are unavailable. To refresh a previously installed copy,
+repeat the targeted conversion with `--force` after confirming it contains no local edits. On macOS/Linux,
+`./install.sh --skills` also refreshes this repository's Kiro copies. The MCP connection itself is configured separately
+at user scope using the instructions in [troubleshoot-chrome-mcp](troubleshoot-chrome-mcp/SKILL.md).
+
+User-level skill locations: [Codex](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills),
+[Claude Code](https://code.claude.com/docs/en/skills#choose-where-skills-load),
+[Kiro](https://kiro.dev/docs/cli/skills/).
 
 `document-reader` keeps its documents and their text in `.document-reader/` at the project root (or
 `$DOCUMENT_READER_HOME`): the one place an agent's sandbox can always write, such as Codex's. The folder ignores itself
