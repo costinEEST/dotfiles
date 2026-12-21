@@ -47,10 +47,11 @@ installs what converts a project's skills for each agent (see below):
   is needed only for a new skill.
 - **Kiro** ignores linked skills and gets copies, which the command replaces. A skill of yours in `~/.kiro/skills`
   with the same name as one here is replaced too.
-- **All three** get the [documents rule](scripts/documents-rule.md), which tells them to open PDFs, e-books and Office
-  files with `document-reader`: a block in `~/.claude/CLAUDE.md` and in `~/.codex/AGENTS.md`, and a file in
-  `~/.kiro/steering`. Edit the rule here and run the command again; a block you delete comes back with the next run.
-  [`claude-as` profiles](#separate-claude-code-profiles-claude-as) get neither the skills nor the rule: they share
+- **All three** get the [documents rule](scripts/documents-rule.md) for reading documents and the
+  [Python checks rule](scripts/python-checks-rule.md) for linting, formatting and type-checking changed Python files.
+  Each rule is installed in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.kiro/steering`. Edit a rule here and
+  run the command again; a block you delete comes back with the next run.
+  [`claude-as` profiles](#separate-claude-code-profiles-claude-as) get neither the skills nor the rules: they share
   nothing with `~/.claude`.
 - A skill deleted from `skills/` stays installed; remove it from `~/.agents/skills`, `~/.claude/skills` and
   `~/.kiro/skills` yourself.
@@ -157,7 +158,7 @@ How the hook differs from the rule, in detail:
 | `--dry-run` | Says what it would do and changes nothing. Combines with the others. |
 | `--brew` | Also installs Homebrew if it is missing, then the command-line tools in [`Brewfile`](Brewfile). |
 | `--apps` | Also the apps in [`Brewfile.apps`](Brewfile.apps). macOS only; implies `--brew`. |
-| `--skills` | Also installs or updates the skills for Codex, Claude Code and Kiro, the documents rule for all three, the sync-skills rule for Codex and Kiro, and its `SessionStart` hook for Claude Code and Codex (see [Update](#update)). Needs Python 3.9+. |
+| `--skills` | Also installs or updates the skills for Codex, Claude Code and Kiro, the documents and Python checks rules for all three, the sync-skills rule for Codex and Kiro, and its `SessionStart` hook for Claude Code and Codex (see [Update](#update)). Needs Python 3.9+. |
 | `--claude` | Also updates the native install of the command-line Claude Code, `~/.local/bin/claude`, with `claude update`; a Homebrew install is skipped, with the `brew upgrade` to use (see [above](#claude-code-the-app-and-the-command-line-update-separately)). The Claude app updates itself. |
 | `--help` | Lists the options. |
 
@@ -223,6 +224,7 @@ secret-rm OPENAI_API_KEY
 | [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The rule that makes Codex and Kiro run `convert-skill.py --sync` once per session. |
 | [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py) | The same for Claude Code and Codex, as a `SessionStart` hook. Python 3.9+, no dependencies. Tests in [`scripts/tests/`](scripts/tests/test_sync_skills_hook.py). |
 | [`scripts/documents-rule.md`](scripts/documents-rule.md) | The rule that makes all three agents open documents with `document-reader`. |
+| [`scripts/python-checks-rule.md`](scripts/python-checks-rule.md) | The rule that makes all three agents lint, format-check and type-check (with `ty`) the Python files they change. |
 | [`scripts/tests/test_claude_as.py`](scripts/tests/test_claude_as.py) | Tests for `claude-as`, with a fake `claude` in a temporary home folder. |
 | [`ruff.toml`](ruff.toml) | Lint settings for the Python scripts. |
 
