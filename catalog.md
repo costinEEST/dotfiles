@@ -35,7 +35,20 @@ Searchable guides to current web platform features, so that agents don't fall ba
 
 ## MCP servers
 
-None yet.
+### [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp)
+
+Lets an agent drive and inspect its own Chrome or Edge window through DevTools: open and navigate pages, click, run
+scripts, read the console and network requests, and record performance traces.
+
+- **Use when:** checking a web page or local site in a real browser, or debugging what it logs, requests or renders.
+- **Status:** Using, with Microsoft Edge: Codex and Kiro share the default profile, Claude Code runs `--isolated`.
+- **Limitations:** its default browser profile is persistent and holds one browser at a time, so a second client, or a
+  leftover browser from an earlier session, fails with "The browser is already running". Give each further client
+  `--isolated` or its own `--userDataDir`. That browser has none of your own sign-ins. `chrome-devtools-mcp@latest`
+  runs whatever npm has at each start.
+- **Install:** the setup and recovery steps for Codex, Claude Code and Kiro are in
+  [`troubleshoot-chrome-mcp`](skills/troubleshoot-chrome-mcp/SKILL.md).
+- **Last reviewed:** 2026-12-21
 
 ## Tools
 
