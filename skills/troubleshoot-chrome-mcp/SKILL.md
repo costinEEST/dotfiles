@@ -20,6 +20,7 @@ This JSON reproduces the macOS Microsoft Edge configuration used in the Codex de
         "-y",
         "chrome-devtools-mcp@latest",
         "--executablePath=/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "--isolated",
         "--no-usage-statistics"
       ]
     }
@@ -69,7 +70,7 @@ Configure the MCP at user scope so it applies to your local projects:
   ```toml
   [mcp_servers.chrome-devtools]
   command = "npx"
-  args = ["-y", "chrome-devtools-mcp@latest", "--executablePath=/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "--no-usage-statistics"]
+  args = ["-y", "chrome-devtools-mcp@latest", "--executablePath=/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "--isolated", "--no-usage-statistics"]
   ```
 
   On Windows use `command = "cmd"` and the Windows arguments above. If startup is slow, increase `startup_timeout_sec`.
@@ -162,6 +163,39 @@ and [taskkill](https://learn.microsoft.com/en-us/windows-server/administration/w
 Resume the original task using MCP as soon as the relevant operation works.
 
 ## Smoke check on a new machine
+
+The reusable [smoke-test.py](scripts/smoke-test.py) launches three independent MCP servers with the saved user-level
+Codex, Claude Code and Kiro configurations. It requires Python 3.11+ (for TOML), Node.js/npm, the configured browser,
+and all three server entries with `--isolated`. Run from the dotfiles root:
+
+```sh
+python3 skills/troubleshoot-chrome-mcp/scripts/smoke-test.py
+```
+
+On Windows, run from the dotfiles root in PowerShell:
+
+```powershell
+py -3 skills/troubleshoot-chrome-mcp/scripts/smoke-test.py
+```
+
+The test launches browsers and may download the configured npm package. Obtain any required sandbox permissions.
+It calls `list_pages` and `new_page` via MCP, checks that each server sees its own uniquely marked page, verifies
+three distinct browser profile directories through the process table, and closes its own servers via stdin.
+A successful exit requires the test browser processes and temporary profiles to disappear. It does not terminate
+pre-existing browser processes or edit agent configuration. This checks the configured MCP server commands directly;
+the agents' own MCP connection and permission settings are checked separately in their UI.
+
+When editing the script, check it from the dotfiles root with the repository's Ruff configuration and the standalone
+ty type checker (Python 3.11 target):
+
+```sh
+uvx ruff check skills/troubleshoot-chrome-mcp/scripts/smoke-test.py
+uvx ruff format --check skills/troubleshoot-chrome-mcp/scripts/smoke-test.py
+uvx ty check --python-version 3.11 skills/troubleshoot-chrome-mcp/scripts/smoke-test.py
+```
+
+Tested on macOS with Edge and Chrome DevTools MCP 1.17.0, using the three installed configurations while an existing
+Codex browser was running. Linux and Windows process inspection code has yet to be exercised on those platforms.
 
 Check the Node/npm versions, browser executable and client configuration. Open a browser through `list_pages` and
 `new_page`. Run the platform's read-only process inspection and confirm the server/browser processes and profile
