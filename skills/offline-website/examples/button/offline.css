@@ -1,0 +1,70 @@
+/* The offline and install controls. Colours come from the page. Change --offline-accent to match your site. */
+[data-offline],
+[data-install] {
+  --offline-accent: #1a5fb4;
+  max-width: 36rem;
+}
+.offline-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.offline-buttons button {
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  border: 2px solid var(--offline-accent);
+  border-radius: 0.5rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.offline-buttons .offline-main {
+  background: var(--offline-accent);
+  color: #fff;
+}
+.offline-buttons button[aria-disabled="true"] {
+  border-style: dashed;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+}
+.offline-buttons button:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 3px;
+}
+.offline-buttons .offline-main:focus-visible {
+  outline-color: var(--offline-accent);
+}
+.offline-meter {
+  margin-top: 0.75rem;
+}
+.offline-bar {
+  display: block;
+  width: 100%;
+  accent-color: var(--offline-accent);
+}
+.offline-amount {
+  font-variant-numeric: tabular-nums;
+}
+.offline-message {
+  margin: 0.75rem 0 0;
+}
+.offline-steps {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.offline-buttons [hidden],
+.offline-meter[hidden] {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  [data-offline],
+  [data-install] {
+    --offline-accent: #2f6fca;
+  }
+}

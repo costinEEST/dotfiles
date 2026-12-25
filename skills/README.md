@@ -1,10 +1,11 @@
 # Skills
 
-| Skill | What it does |
-|---|---|
-| [`document-reader`](document-reader/SKILL.md) | Reads long documents a part at a time: PDF (scans too, with OCR), EPUB, MOBI/AZW3, Word (.docx, .doc), PowerPoint (.pptx) and LaTeX. Downloads or takes a file, indexes one text file per page, slide or part, searches, shows text with the numbers to cite, renders a page or slide as an image, saves the pictures, keeps it for later questions. Script: [`document-reader/scripts/docread.py`](document-reader/scripts/docread.py), one reader per format in [`readers/`](document-reader/scripts/readers/). Was `pdf-reader`. |
-| [`leftover-cleaner`](leftover-cleaner/SKILL.md) | Finds development leftovers (node_modules, virtual environments, build folders, package caches, Xcode data, Docker/Podman/nerdctl images, containers and volumes, Ollama models, `.document-reader/` and other per-project tool folders) and removes the ones you choose on an accessible local page: to the Trash by default, with the tools' own commands for containers, models and indexed caches. Scanner: Python's `os.scandir` in threads, no install. Script: [`leftover-cleaner/scripts/leftovers.py`](leftover-cleaner/scripts/leftovers.py). Tested on macOS and on Linux (in a container); not yet on Windows. |
-| [`troubleshoot-chrome-mcp`](troubleshoot-chrome-mcp/SKILL.md) | Recovers Chrome DevTools MCP from a locked browser profile, stale Chrome or Edge processes, script-path restrictions and local-server startup failures. Includes safe process inspection and retry commands. |
+| Skill                                                         | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`document-reader`](document-reader/SKILL.md)                 | Reads long documents a part at a time: PDF (scans too, with OCR), EPUB, MOBI/AZW3, Word (.docx, .doc), PowerPoint (.pptx) and LaTeX. Downloads or takes a file, indexes one text file per page, slide or part, searches, shows text with the numbers to cite, renders a page or slide as an image, saves the pictures, keeps it for later questions. Script: [`document-reader/scripts/docread.py`](document-reader/scripts/docread.py), one reader per format in [`readers/`](document-reader/scripts/readers/). Was `pdf-reader`.                                                                                                              |
+| [`leftover-cleaner`](leftover-cleaner/SKILL.md)               | Finds development leftovers (node_modules, virtual environments, build folders, package caches, Xcode data, Docker/Podman/nerdctl images, containers and volumes, Ollama models, `.document-reader/` and other per-project tool folders) and removes the ones you choose on an accessible local page: to the Trash by default, with the tools' own commands for containers, models and indexed caches. Scanner: Python's `os.scandir` in threads, no install. Script: [`leftover-cleaner/scripts/leftovers.py`](leftover-cleaner/scripts/leftovers.py). Tested on macOS and on Linux (in a container); not yet on Windows.                       |
+| [`offline-website`](offline-website/SKILL.md)                 | Makes a website work without internet. Default: a button that saves the site, with a progress bar, cancel, updates and clear error messages ([example](offline-website/examples/button/)). Small sites can save themselves ([example](offline-website/examples/automatic/)). Optionally installable. Also has seven service worker traps with bad and good code, [`build-offline-list.mjs`](offline-website/scripts/build-offline-list.mjs), which lists the files to save, and [`offline-check.mjs`](offline-website/scripts/offline-check.mjs), which tests with the connection really cut (Node.js 22+, Chrome). Tested on macOS with Chrome. |
+| [`troubleshoot-chrome-mcp`](troubleshoot-chrome-mcp/SKILL.md) | Recovers Chrome DevTools MCP from a locked browser profile, stale Chrome or Edge processes, script-path restrictions and local-server startup failures. Includes safe process inspection and retry commands.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 - [Install a skill for every agent](#install-a-skill-for-every-agent)
 - [Writing a skill: Jev to design, Osmani to audit](#writing-a-skill-jev-to-design-osmani-to-audit)
@@ -17,11 +18,11 @@ user level, so they work in every project: Codex and Claude Code get a symlink t
 symlinked skills). After a change to a skill, Codex and Claude Code see it at once through the link; run the command
 again to refresh Kiro's copy. See [Update](../README.md#update).
 
-| Local agent | User-level folder |
-|---|---|
-| Codex | `~/.agents/skills/` |
+| Local agent | User-level folder                                     |
+| ----------- | ----------------------------------------------------- |
+| Codex       | `~/.agents/skills/`                                   |
 | Claude Code | `~/.claude/skills/` (or `$CLAUDE_CONFIG_DIR/skills/`) |
-| Kiro | `~/.kiro/skills/` |
+| Kiro        | `~/.kiro/skills/`                                     |
 
 These locations make each skill available across local projects. Agents select the skill when its name or description
 matches a task. Open a new session if a newly installed skill does not appear, or invoke it by name when troubleshooting.
@@ -107,13 +108,13 @@ change: there the load check across many agents and the secret, license and scri
 
 From running the Hacktor Watch mentor skill, written in Claude Code, in Codex (December 2026):
 
-| What happened | Rule | Checked by |
-|---|---|---|
-| The skill said to open a PDF page "with the Read tool" and `pages:`; Codex has neither | Name the action ("render the page with `pdftoppm`, open the PNG"), not one agent's tool | `convert-skill.py` warning |
+| What happened                                                                                                                        | Rule                                                                                                  | Checked by                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| The skill said to open a PDF page "with the Read tool" and `pages:`; Codex has neither                                               | Name the action ("render the page with `pdftoppm`, open the PNG"), not one agent's tool               | `convert-skill.py` warning                                         |
 | A command used `backup/...` from the project root, while the skill said to run it from the skill folder: "No such file or directory" | Say which folder commands run from, and write every path from there. Agents start in the project root | `convert-skill.py` warning (when the skill names the skill folder) |
-| Allow/ask/deny rules lived in `.claude/settings.json`, which Codex doesn't read | Keep a one-paragraph version of the rules in the skill or `AGENTS.md` for other agents | by hand |
-| Repo rules lived in the skill, which loads only for its topic | Repo rules go in `AGENTS.md`; `CLAUDE.md` contains `@AGENTS.md` | by hand |
-| `.agents/skills/<name>` is a link to `.claude/skills/<name>`, plus Codex's `agents/openai.yaml` | Commit the original only; the link and `openai.yaml` are listed in `.git/info/exclude` | `convert-skill.py` |
+| Allow/ask/deny rules lived in `.claude/settings.json`, which Codex doesn't read                                                      | Keep a one-paragraph version of the rules in the skill or `AGENTS.md` for other agents                | by hand                                                            |
+| Repo rules lived in the skill, which loads only for its topic                                                                        | Repo rules go in `AGENTS.md`; `CLAUDE.md` contains `@AGENTS.md`                                       | by hand                                                            |
+| `.agents/skills/<name>` is a link to `.claude/skills/<name>`, plus Codex's `agents/openai.yaml`                                      | Commit the original only; the link and `openai.yaml` are listed in `.git/info/exclude`                | `convert-skill.py`                                                 |
 
 SkillEvaluator's harness profiles add what we didn't hit ourselves: `${CLAUDE_SKILL_DIR}`, `$ARGUMENTS`,
 `when_to_use` and `allowed-tools` are Claude Code only; Codex drops a skill whose `SKILL.md` starts with a BOM or has

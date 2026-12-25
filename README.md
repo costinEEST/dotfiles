@@ -73,10 +73,10 @@ model; Codex keeps the rule too until you remove it. See
 
 This Mac has two copies of Claude Code, and each updates on its own:
 
-| | Where it is | How it updates |
-|---|---|---|
-| **The Claude app** (Claude Desktop, with its Code tab) | `/Applications/Claude.app`. Its Code tab runs a copy of Claude Code that the app keeps inside its own folder. | The app updates itself, and that copy with it. **Check for Updates** in the app covers only these. |
-| **The `claude` command** you type in a terminal (native install) | `~/.local/bin/claude`, a link to `~/.local/share/claude/versions/<version>` | Only by itself: `claude update`, or on its own when auto-updates are on. |
+|                                                                  | Where it is                                                                                                   | How it updates                                                                                     |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| **The Claude app** (Claude Desktop, with its Code tab)           | `/Applications/Claude.app`. Its Code tab runs a copy of Claude Code that the app keeps inside its own folder. | The app updates itself, and that copy with it. **Check for Updates** in the app covers only these. |
+| **The `claude` command** you type in a terminal (native install) | `~/.local/bin/claude`, a link to `~/.local/share/claude/versions/<version>`                                   | Only by itself: `claude update`, or on its own when auto-updates are on.                           |
 
 So the app can say *No Update Available* while the `claude` command is months old. Tools that run `claude` from a
 terminal, such as `cprof`, use the command, not the app's copy. `claude --version` shows which version you have.
@@ -152,15 +152,15 @@ How the hook differs from the rule, in detail:
 
 ## `install.sh` options
 
-| Command | What it does |
-|---|---|
-| `./install.sh` | Links `.zshenv`, `.zprofile`, `.zshrc` and `.zsh/*.zsh` into your home folder. |
-| `--dry-run` | Says what it would do and changes nothing. Combines with the others. |
-| `--brew` | Also installs Homebrew if it is missing, then the command-line tools in [`Brewfile`](Brewfile). |
-| `--apps` | Also the apps in [`Brewfile.apps`](Brewfile.apps). macOS only; implies `--brew`. |
-| `--skills` | Also installs or updates the skills for Codex, Claude Code and Kiro, the documents and Python checks rules for all three, the sync-skills rule for Codex and Kiro, and its `SessionStart` hook for Claude Code and Codex (see [Update](#update)). Needs Python 3.9+. |
-| `--claude` | Also updates the native install of the command-line Claude Code, `~/.local/bin/claude`, with `claude update`; a Homebrew install is skipped, with the `brew upgrade` to use (see [above](#claude-code-the-app-and-the-command-line-update-separately)). The Claude app updates itself. |
-| `--help` | Lists the options. |
+| Command        | What it does                                                                                                                                                                                                                                                                           |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `./install.sh` | Links `.zshenv`, `.zprofile`, `.zshrc` and `.zsh/*.zsh` into your home folder.                                                                                                                                                                                                         |
+| `--dry-run`    | Says what it would do and changes nothing. Combines with the others.                                                                                                                                                                                                                   |
+| `--brew`       | Also installs Homebrew if it is missing, then the command-line tools in [`Brewfile`](Brewfile).                                                                                                                                                                                        |
+| `--apps`       | Also the apps in [`Brewfile.apps`](Brewfile.apps). macOS only; implies `--brew`.                                                                                                                                                                                                       |
+| `--skills`     | Also installs or updates the skills for Codex, Claude Code and Kiro, the documents and Python checks rules for all three, the sync-skills rule for Codex and Kiro, and its `SessionStart` hook for Claude Code and Codex (see [Update](#update)). Needs Python 3.9+.                   |
+| `--claude`     | Also updates the native install of the command-line Claude Code, `~/.local/bin/claude`, with `claude update`; a Homebrew install is skipped, with the `brew upgrade` to use (see [above](#claude-code-the-app-and-the-command-line-update-separately)). The Claude app updates itself. |
+| `--help`       | Lists the options.                                                                                                                                                                                                                                                                     |
 
 Running it again is safe: links already in place are left alone. A file in your home folder that differs from the
 repo's is renamed to `<name>.bak-<date>`, never overwritten. It needs only the bash that comes with macOS.
@@ -208,38 +208,39 @@ secret-rm OPENAI_API_KEY
 
 ## What is in the repository
 
-| Path | What it is |
-|---|---|
-| [`.zshenv`](.zshenv) | Every shell: Rust's environment, `~/.local/bin` on the `PATH`, telemetry opt-out. |
-| [`.zprofile`](.zprofile) | Login shells: Homebrew, then [`.zsh/env.zsh`](.zsh/env.zsh) (LLVM, Java 25, labctl, `PATH` order). |
-| [`.zshrc`](.zshrc) | Interactive shells: the modules in [`.zsh/`](.zsh), then `~/.zshrc.local`. |
-| [`.zsh/functions.zsh`](.zsh/functions.zsh) | `tree`, with a `find` fallback when tree isn't installed; [`claude-as`](#separate-claude-code-profiles-claude-as). |
-| [`.zsh/secrets.zsh`](.zsh/secrets.zsh) | `secret-add`, `with-secrets` and friends: [secrets](#secrets) from the macOS Keychain, never exported. |
-| [`.zsh/completions.zsh`](.zsh/completions.zsh) | zsh completion, and labctl's when it is installed. |
-| [`Brewfile`](Brewfile), [`Brewfile.apps`](Brewfile.apps) | Command-line tools and apps for `--brew` and `--apps`. |
-| [`install.sh`](install.sh) | The installer above. |
-| [`skills/`](skills/README.md) | Skills for every agent: `document-reader`, `leftover-cleaner` and `troubleshoot-chrome-mcp`. |
-| [`catalog.md`](catalog.md) | External skills, MCP servers, tools, agents and harnesses, and when to use each. |
-| [`scripts/convert-skill.py`](scripts/convert-skill.py) | Makes one agent's skills and rules available to another. Python 3.9+, no dependencies. |
-| [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The rule that makes Codex and Kiro run `convert-skill.py --sync` once per session. |
-| [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py) | The same for Claude Code and Codex, as a `SessionStart` hook. Python 3.9+, no dependencies. Tests in [`scripts/tests/`](scripts/tests/test_sync_skills_hook.py). |
-| [`scripts/documents-rule.md`](scripts/documents-rule.md) | The rule that makes all three agents open documents with `document-reader`. |
-| [`scripts/python-checks-rule.md`](scripts/python-checks-rule.md) | The rule that makes all three agents lint, format-check and type-check (with `ty`) the Python files they change. |
-| [`scripts/tests/test_claude_as.py`](scripts/tests/test_claude_as.py) | Tests for `claude-as`, with a fake `claude` in a temporary home folder. |
-| [`ruff.toml`](ruff.toml) | Lint settings for the Python scripts. |
+| Path                                                                 | What it is                                                                                                                                                       |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`.zshenv`](.zshenv)                                                 | Every shell: Rust's environment, `~/.local/bin` on the `PATH`, telemetry opt-out.                                                                                |
+| [`.zprofile`](.zprofile)                                             | Login shells: Homebrew, then [`.zsh/env.zsh`](.zsh/env.zsh) (LLVM, Java 25, labctl, `PATH` order).                                                               |
+| [`.zshrc`](.zshrc)                                                   | Interactive shells: the modules in [`.zsh/`](.zsh), then `~/.zshrc.local`.                                                                                       |
+| [`.zsh/functions.zsh`](.zsh/functions.zsh)                           | `tree`, with a `find` fallback when tree isn't installed; [`claude-as`](#separate-claude-code-profiles-claude-as).                                               |
+| [`.zsh/secrets.zsh`](.zsh/secrets.zsh)                               | `secret-add`, `with-secrets` and friends: [secrets](#secrets) from the macOS Keychain, never exported.                                                           |
+| [`.zsh/completions.zsh`](.zsh/completions.zsh)                       | zsh completion, and labctl's when it is installed.                                                                                                               |
+| [`Brewfile`](Brewfile), [`Brewfile.apps`](Brewfile.apps)             | Command-line tools and apps for `--brew` and `--apps`.                                                                                                           |
+| [`install.sh`](install.sh)                                           | The installer above.                                                                                                                                             |
+| [`skills/`](skills/README.md)                                        | Skills for every agent: `document-reader`, `leftover-cleaner`, `offline-website` and `troubleshoot-chrome-mcp`.                                                  |
+| [`catalog.md`](catalog.md)                                           | External skills, MCP servers, tools, agents and harnesses, and when to use each.                                                                                 |
+| [`scripts/convert-skill.py`](scripts/convert-skill.py)               | Makes one agent's skills and rules available to another. Python 3.9+, no dependencies.                                                                           |
+| [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md)         | The rule that makes Codex and Kiro run `convert-skill.py --sync` once per session.                                                                               |
+| [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py)         | The same for Claude Code and Codex, as a `SessionStart` hook. Python 3.9+, no dependencies. Tests in [`scripts/tests/`](scripts/tests/test_sync_skills_hook.py). |
+| [`scripts/documents-rule.md`](scripts/documents-rule.md)             | The rule that makes all three agents open documents with `document-reader`.                                                                                      |
+| [`scripts/python-checks-rule.md`](scripts/python-checks-rule.md)     | The rule that makes all three agents lint, format-check and type-check (with `ty`) the Python files they change.                                                 |
+| [`scripts/tests/test_claude_as.py`](scripts/tests/test_claude_as.py) | Tests for `claude-as`, with a fake `claude` in a temporary home folder.                                                                                          |
+| [`ruff.toml`](ruff.toml)                                             | Lint settings for the Python scripts.                                                                                                                            |
 
 ## Skills for coding agents
 
-| Document | Read it for |
-|---|---|
-| [`skills/README.md`](skills/README.md) | What each skill does and needs, and how to write a skill. |
-| [`catalog.md`](catalog.md) | Choosing an external skill, MCP server, tool, agent or harness: what each is for, and what was rejected and why. |
-| [`skills/document-reader/SKILL.md`](skills/document-reader/SKILL.md) | Reading long PDFs, e-books, Word, PowerPoint and LaTeX files a part at a time. |
-| [`skills/leftover-cleaner/SKILL.md`](skills/leftover-cleaner/SKILL.md) | Freeing disk space from `node_modules`, build folders, caches and containers; its commands and tests. |
-| [`skills/troubleshoot-chrome-mcp/SKILL.md`](skills/troubleshoot-chrome-mcp/SKILL.md) | Recovering Chrome DevTools MCP from profile locks, stale browser processes and related connection failures. |
-| [`scripts/convert-skill.md`](scripts/convert-skill.md) | Every option of `convert-skill.py`: converting a project, running it from GitHub without a clone, what to commit. |
-| [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md) | The command Codex and Kiro run, Windows included. |
-| [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py) | What the hook does for Claude Code and Codex; its docstring lists its commands. |
+| Document                                                                             | Read it for                                                                                                                     |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| [`skills/README.md`](skills/README.md)                                               | What each skill does and needs, and how to write a skill.                                                                       |
+| [`catalog.md`](catalog.md)                                                           | Choosing an external skill, MCP server, tool, agent or harness: what each is for, and what was rejected and why.                |
+| [`skills/document-reader/SKILL.md`](skills/document-reader/SKILL.md)                 | Reading long PDFs, e-books, Word, PowerPoint and LaTeX files a part at a time.                                                  |
+| [`skills/leftover-cleaner/SKILL.md`](skills/leftover-cleaner/SKILL.md)               | Freeing disk space from `node_modules`, build folders, caches and containers; its commands and tests.                           |
+| [`skills/offline-website/SKILL.md`](skills/offline-website/SKILL.md)                 | Making a website work offline, with a save button and progress bar or automatically, and reviewing or testing a service worker. |
+| [`skills/troubleshoot-chrome-mcp/SKILL.md`](skills/troubleshoot-chrome-mcp/SKILL.md) | Recovering Chrome DevTools MCP from profile locks, stale browser processes and related connection failures.                     |
+| [`scripts/convert-skill.md`](scripts/convert-skill.md)                               | Every option of `convert-skill.py`: converting a project, running it from GitHub without a clone, what to commit.               |
+| [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md)                         | The command Codex and Kiro run, Windows included.                                                                               |
+| [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py)                         | What the hook does for Claude Code and Codex; its docstring lists its commands.                                                 |
 
 ## Checks before a commit
 
@@ -250,5 +251,6 @@ python3 -I -m unittest discover -s scripts/tests
 ./install.sh --dry-run --skills
 ```
 
-`leftover-cleaner` has its own tests: see "Testing a change to the skill" in its
-[`SKILL.md`](skills/leftover-cleaner/SKILL.md).
+`leftover-cleaner` and `offline-website` have their own tests: see "Testing a change to the skill" in
+[`leftover-cleaner/SKILL.md`](skills/leftover-cleaner/SKILL.md) and
+[`offline-website/SKILL.md`](skills/offline-website/SKILL.md).

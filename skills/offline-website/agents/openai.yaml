@@ -1,0 +1,5 @@
+# Codex reads this file; other agents ignore it.
+interface:
+  display_name: "Offline website"
+  short_description: "Make a website work offline: save button, progress, errors, tests"
+  default_prompt: "Use $offline-website to make this site work offline."

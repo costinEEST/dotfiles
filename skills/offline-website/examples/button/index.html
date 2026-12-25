@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Home</title>
+  <link rel="stylesheet" href="offline.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="media/icon-180.png">
+  <script defer src="install.js"></script>
+  <script defer src="offline.js"></script>
+</head>
+
+<body>
+  <main>
+    <h1>Home</h1>
+    <p><a href="notes/first.html">First note</a> <a href="notes/second.html">Second note</a></p>
+    <section aria-labelledby="offline-title">
+      <h2 id="offline-title">Use this site without internet</h2>
+      <div data-offline></div>
+      <noscript>
+        <p>Saving for offline use needs JavaScript.</p>
+      </noscript>
+    </section>
+    <section data-install hidden aria-labelledby="install-title">
+      <h2 id="install-title">Add an icon for this site</h2>
+      <div class="offline-buttons"><button type="button">Install</button></div>
+      <p role="status" tabindex="-1"></p>
+    </section>
+  </main>
+</body>
+
+</html>
