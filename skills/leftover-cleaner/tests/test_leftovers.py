@@ -479,15 +479,61 @@ class ScanTest(Fixture):
         self.assertTrue([n for n in prog.notes if "Didn't scan" in n], prog.notes)
 
     def test_a_cache_inside_a_skipped_folder_is_left_out(self) -> None:
-        import types
-
         cache = self.root / "cache-home" / ".bun" / "install" / "cache"
         cache.mkdir(parents=True)
-        kind = types.SimpleNamespace(id="bun", places=lambda: [cache], children=False, command=None)
+        kind = kinds.Kind("bun", "cache", "bun", "", "", places=lambda: [cache])
         offered: list = []
         skips = scanner.Skips([guard.norm(self.root / "cache-home")])
-        scanner._places(kind, scanner._Sizer(), scanner.Progress(), offered.append, skips)
+        scanner._places(kind, scanner._Sizer(), scanner.Progress(), offered.append, skips, [self.root])
         self.assertEqual(offered, [])
+
+    def link_folder(self, link: Path, target: Path) -> None:
+        """A junction on Windows, which needs no rights there, and a symlink elsewhere."""
+        if sys.platform == "win32":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            link.symlink_to(target, target_is_directory=True)
+
+    def offered_places(self, place: Path, children: bool, roots: list[Path]) -> tuple[list[scanner.Item], list[str]]:
+        kind = kinds.Kind("test", "cache", "test", "", "", places=lambda: [place], children=children)
+        offered: list[scanner.Item] = []
+        prog = scanner.Progress()
+        scanner._places(kind, scanner._Sizer(), prog, offered.append, scanner.Skips([]), roots)
+        return offered, prog.notes
+
+    def test_a_cache_that_leads_outside_is_left_out(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            top = guard.norm(d)
+            root, outside = top / "root", top / "outside"
+            root.mkdir()
+            (outside / "cache" / "old").mkdir(parents=True)
+            (outside / "cache" / "old" / "data").write_bytes(b"x" * 1_000_000)
+            self.link_folder(root / "cache", outside / "cache")  # the cache itself is a link
+            self.link_folder(root / "above", outside)  # a folder above it is
+            for place in (root / "cache", root / "above" / "cache"):
+                for children in (False, True):
+                    with self.subTest(place=place.relative_to(root), children=children):
+                        offered, notes = self.offered_places(place, children, [root])
+                        self.assertEqual(offered, [])
+                        self.assertEqual(len(notes), 1)
+                        self.assertIn(str(outside / "cache"), notes[0])
+            # Really inside a chosen folder: removal accepts it, so it is still offered.
+            offered, notes = self.offered_places(root / "above" / "cache", False, [root, outside])
+            self.assertEqual(([i.realpath for i in offered], notes), ([str(outside / "cache")], []))
+            # An ordinary cache, outside the chosen folders as caches usually are.
+            offered, notes = self.offered_places(outside / "cache", True, [root])
+            self.assertEqual(([i.label for i in offered], notes), ([str(outside / "cache" / "old")], []))
+
+    def test_a_cache_that_is_a_junction_is_left_out_wherever_it_leads(self) -> None:
+        from unittest import mock
+
+        cache = self.root / "a-cache"
+        (cache / "old").mkdir(parents=True)
+        self.assertEqual(len(self.offered_places(cache, False, [self.root])[0]), 1)
+        with mock.patch.object(scanner, "is_junction", return_value=True):
+            self.assertEqual(self.offered_places(cache, False, [self.root])[0], [])
 
     def test_skips_match_another_case_where_the_disk_ignores_case(self) -> None:
         web = self.root / "web app"

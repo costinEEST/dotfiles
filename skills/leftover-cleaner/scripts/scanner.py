@@ -414,10 +414,25 @@ def _walk(opts: Options, prog: Progress, sizer: _Sizer, add) -> None:
         t.join()
 
 
-def _places(kind: Kind, sizer: _Sizer, prog: Progress, add, skips: Skips) -> None:
+def _leads_elsewhere(place: Path, roots: list[Path]) -> bool:
+    """Whether a cache's fixed place is a link or junction, or is reached through one and is really outside
+    the chosen folders. Removal refuses both, so they aren't measured or offered."""
+    if place.is_symlink() or is_junction(os.lstat(place)):
+        return True
+    real = guard.norm(place)
+    return not guard.same(real, place) and not any(guard.is_under(real, r) for r in roots)
+
+
+def _places(kind: Kind, sizer: _Sizer, prog: Progress, add, skips: Skips, roots: list[Path]) -> None:
     assert kind.places is not None
     command = kind.command() if kind.command else None
     for place in kind.places():
+        if _leads_elsewhere(place, roots):
+            with prog.lock:
+                prog.notes.append(
+                    f"Left out {place}: a link leads from there to {guard.norm(place)}, so the cleaner can't remove it."
+                )
+            continue
         targets = (
             sorted(p for p in place.iterdir() if p.is_dir() and not p.is_symlink() and not is_junction(os.lstat(p)))
             if kind.children
@@ -660,7 +675,7 @@ def scan(opts: Options, prog: Progress | None = None) -> list[Item]:
     skips = Skips(guard.norm(sk) for sk in opts.skip)
     for kind in KINDS:
         if kind.places and kind.id in opts.kinds and not prog.cancel.is_set():
-            _places(kind, sizer, prog, add, skips)
+            _places(kind, sizer, prog, add, skips, opts.roots)
     if opts.roots:
         prog.phase = "looking in your folders"
         _walk(opts, prog, sizer, add)
