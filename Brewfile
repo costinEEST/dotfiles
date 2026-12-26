@@ -40,6 +40,7 @@ brew "doxygen"
 brew "ffmpeg"
 brew "gh"
 brew "ipatool"
+brew "ncdu" # disk-usage in .zsh/functions.zsh
 brew "ollama"
 brew "poppler"
 brew "tesseract"

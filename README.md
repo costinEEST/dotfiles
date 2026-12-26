@@ -7,6 +7,7 @@ one agent's skills work in the others.
 - [Update](#update)
 - [Claude Code: the app and the command line update separately](#claude-code-the-app-and-the-command-line-update-separately)
 - [Separate Claude Code profiles: `claude-as`](#separate-claude-code-profiles-claude-as)
+- [What fills the disk: `disk-usage`](#what-fills-the-disk-disk-usage)
 - [SessionStart hooks for Claude Code and Codex](#sessionstart-hooks-for-claude-code-and-codex)
 - [`install.sh` options](#installsh-options)
 - [Settings for one machine only](#settings-for-one-machine-only)
@@ -116,6 +117,37 @@ claude-as                                # list the profiles
   in the Keychain.
 - Claude Desktop is not covered: it keeps one account.
 
+## What fills the disk: `disk-usage`
+
+```sh
+disk-usage                 # browse the current folder, biggest first
+disk-usage /               # browse the whole disk
+disk-usage --list ~        # print the 20 biggest entries and stop (--top N for more)
+disk-usage --deleted       # deleted files a running program still keeps on the disk (macOS, Linux)
+```
+
+It opens [ncdu](https://dev.yorhel.nl/ncdu), or [gdu](https://github.com/dundee/gdu) when ncdu isn't installed: arrows
+move, `d` deletes, `q` quits. **`d` deletes for good, not to the Trash.** Without either it prints the list. Install one
+with `brew install ncdu` (in the [`Brewfile`](Brewfile)), `apt install ncdu`, `dnf install ncdu`, or on Windows, where
+ncdu doesn't run natively, `winget install dundee.gdu`.
+
+- It stays on one disk. On macOS, `/` means `/System/Volumes/Data`: from `/` itself every file would count twice.
+- Clones (APFS, Btrfs) share their data but count in full, here and in ncdu, so a total can exceed the disk.
+- `sudo` doesn't know shell functions. For folders you can't read, run `sudo ncdu -x FOLDER`.
+
+zsh gets it from [`.zsh/functions.zsh`](.zsh/functions.zsh). It needs Python 3.9+. For other shells, add one of these
+with the path of your clone:
+
+```sh
+# bash: ~/.bashrc
+disk-usage() { python3 -I ~/dotfiles/skills/leftover-cleaner/scripts/disk_usage.py "$@"; }
+```
+
+```powershell
+# PowerShell, on Windows: the file that $PROFILE names
+function disk-usage { py -3 -I "$HOME\dotfiles\skills\leftover-cleaner\scripts\disk_usage.py" @args }
+```
+
 ## SessionStart hooks for Claude Code and Codex
 
 `./install.sh --skills` adds a `SessionStart` hook that runs
@@ -213,7 +245,7 @@ secret-rm OPENAI_API_KEY
 | [`.zshenv`](.zshenv)                                                 | Every shell: Rust's environment, `~/.local/bin` on the `PATH`, telemetry opt-out.                                                                                |
 | [`.zprofile`](.zprofile)                                             | Login shells: Homebrew, then [`.zsh/env.zsh`](.zsh/env.zsh) (LLVM, Java 25, labctl, `PATH` order).                                                               |
 | [`.zshrc`](.zshrc)                                                   | Interactive shells: the modules in [`.zsh/`](.zsh), then `~/.zshrc.local`.                                                                                       |
-| [`.zsh/functions.zsh`](.zsh/functions.zsh)                           | `tree`, with a `find` fallback when tree isn't installed; [`claude-as`](#separate-claude-code-profiles-claude-as).                                               |
+| [`.zsh/functions.zsh`](.zsh/functions.zsh)                           | `tree`, with a `find` fallback when tree isn't installed; [`claude-as`](#separate-claude-code-profiles-claude-as); [`disk-usage`](#what-fills-the-disk-disk-usage).                                               |
 | [`.zsh/secrets.zsh`](.zsh/secrets.zsh)                               | `secret-add`, `with-secrets` and friends: [secrets](#secrets) from the macOS Keychain, never exported.                                                           |
 | [`.zsh/completions.zsh`](.zsh/completions.zsh)                       | zsh completion, and labctl's when it is installed.                                                                                                               |
 | [`Brewfile`](Brewfile), [`Brewfile.apps`](Brewfile.apps)             | Command-line tools and apps for `--brew` and `--apps`.                                                                                                           |

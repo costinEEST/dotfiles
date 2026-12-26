@@ -7,6 +7,20 @@ tree() {
   fi
 }
 
+# disk-usage [FOLDER]: what fills a folder or the disk, biggest first, in ncdu or gdu; a plain list
+# when neither is installed.
+#
+#   disk-usage                   browse the current folder (arrows move, d deletes for good, q quits)
+#   disk-usage /                 browse the whole disk
+#   disk-usage --list ~          print the biggest entries and stop
+#   disk-usage --deleted         deleted files that a running program still keeps on the disk
+#
+# The script is the leftover-cleaner skill's, found through this file's link into the clone.
+_disk_usage_script=${${(%):-%x}:A:h:h}/skills/leftover-cleaner/scripts/disk_usage.py
+disk-usage() {
+  python3 -I "$_disk_usage_script" "$@"
+}
+
 # claude-as PROFILE [args...]: run Claude Code as a separate local profile, with its own sign-in,
 # settings, history and MCP servers. Plain `claude` stays your main setup (~/.claude).
 #
