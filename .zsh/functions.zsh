@@ -21,6 +21,12 @@ disk-usage() {
   python3 -I "$_disk_usage_script" "$@"
 }
 
+# d COMMAND [args...]: run the current project's do.sh, as in d up, d test login, d reset.
+# templates/do.sh is a starting point to copy into a project.
+d() {
+  ./do.sh "$@"
+}
+
 # claude-as PROFILE [args...]: run Claude Code as a separate local profile, with its own sign-in,
 # settings, history and MCP servers. Plain `claude` stays your main setup (~/.claude).
 #

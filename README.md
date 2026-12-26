@@ -8,6 +8,7 @@ one agent's skills work in the others.
 - [Claude Code: the app and the command line update separately](#claude-code-the-app-and-the-command-line-update-separately)
 - [Separate Claude Code profiles: `claude-as`](#separate-claude-code-profiles-claude-as)
 - [What fills the disk: `disk-usage`](#what-fills-the-disk-disk-usage)
+- [Short container commands: `d`](#short-container-commands-d)
 - [SessionStart hooks for Claude Code and Codex](#sessionstart-hooks-for-claude-code-and-codex)
 - [`install.sh` options](#installsh-options)
 - [Settings for one machine only](#settings-for-one-machine-only)
@@ -149,6 +150,33 @@ disk-usage() { python3 -I ~/dotfiles/skills/leftover-cleaner/scripts/disk_usage.
 function disk-usage { py -3 -I "$HOME\dotfiles\skills\leftover-cleaner\scripts\disk_usage.py" @args }
 ```
 
+## Short container commands: `d`
+
+`d` runs the `do.sh` of the project you are in, so every project answers to the same words:
+
+```sh
+d up              # start the containers in the background
+d logs web        # follow the logs of one service
+d sh              # open a shell in the app's container
+d test login      # run the tests that match "login"
+d down            # stop
+d reset           # delete the containers and volumes, then rebuild; asks first
+```
+
+Copy [`templates/do.sh`](templates/do.sh) into the root of a project that has a compose file, then set the service name
+and test command at its top. Commit it with the project: people without `d` run `./do.sh up`.
+
+```sh
+cp ~/dotfiles/templates/do.sh .    # with the path of your clone
+```
+
+- **Podman or Docker:** it uses Podman when it is installed, else Docker. `ENGINE=docker d up` picks one.
+- **Podman on a Mac** needs a Linux machine: `podman machine init` once, then `podman machine start` after a restart.
+  `podman compose` also needs `docker-compose` or `podman-compose`; Podman Desktop can install the first.
+- **`reset` deletes the project's databases** when they are in volumes. Only `y` or `Y` typed at a terminal goes
+  ahead: a script, a CI job or a piped `y` is refused.
+- For bash, add `d() { ./do.sh "$@"; }` to `~/.bashrc`. There is no Windows version.
+
 ## SessionStart hooks for Claude Code and Codex
 
 `./install.sh --skills` adds a `SessionStart` hook that runs
@@ -241,25 +269,26 @@ secret-rm OPENAI_API_KEY
 
 ## What is in the repository
 
-| Path                                                                 | What it is                                                                                                                                                       |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`.zshenv`](.zshenv)                                                 | Every shell: Rust's environment, `~/.local/bin` on the `PATH`, telemetry opt-out.                                                                                |
-| [`.zprofile`](.zprofile)                                             | Login shells: Homebrew, then [`.zsh/env.zsh`](.zsh/env.zsh) (LLVM, Java 25, labctl, `PATH` order).                                                               |
-| [`.zshrc`](.zshrc)                                                   | Interactive shells: the modules in [`.zsh/`](.zsh), then `~/.zshrc.local`.                                                                                       |
-| [`.zsh/functions.zsh`](.zsh/functions.zsh)                           | `tree`, with a `find` fallback when tree isn't installed; [`claude-as`](#separate-claude-code-profiles-claude-as); [`disk-usage`](#what-fills-the-disk-disk-usage).                                               |
-| [`.zsh/secrets.zsh`](.zsh/secrets.zsh)                               | `secret-add`, `with-secrets` and friends: [secrets](#secrets) from the macOS Keychain, never exported.                                                           |
-| [`.zsh/completions.zsh`](.zsh/completions.zsh)                       | zsh completion, and labctl's when it is installed.                                                                                                               |
-| [`Brewfile`](Brewfile), [`Brewfile.apps`](Brewfile.apps)             | Command-line tools and apps for `--brew` and `--apps`.                                                                                                           |
-| [`install.sh`](install.sh)                                           | The installer above.                                                                                                                                             |
-| [`skills/`](skills/README.md)                                        | Skills for every agent: `document-reader`, `leftover-cleaner`, `offline-website` and `troubleshoot-chrome-mcp`.                                                  |
-| [`catalog.md`](catalog.md)                                           | External skills, MCP servers, tools, agents and harnesses, and when to use each.                                                                                 |
-| [`scripts/convert-skill.py`](scripts/convert-skill.py)               | Makes one agent's skills and rules available to another. Python 3.9+, no dependencies.                                                                           |
-| [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md)         | The rule that makes Codex and Kiro run `convert-skill.py --sync` once per session.                                                                               |
-| [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py)         | The same for Claude Code and Codex, as a `SessionStart` hook. Python 3.9+, no dependencies. Tests in [`scripts/tests/`](scripts/tests/test_sync_skills_hook.py). |
-| [`scripts/documents-rule.md`](scripts/documents-rule.md)             | The rule that makes all three agents open documents with `document-reader`.                                                                                      |
-| [`scripts/python-checks-rule.md`](scripts/python-checks-rule.md)     | The rule that makes all three agents lint, format-check and type-check (with `ty`) the Python files they change.                                                 |
-| [`scripts/tests/test_claude_as.py`](scripts/tests/test_claude_as.py) | Tests for `claude-as`, with a fake `claude` in a temporary home folder.                                                                                          |
-| [`ruff.toml`](ruff.toml)                                             | Lint settings for the Python scripts.                                                                                                                            |
+| Path                                                                 | What it is                                                                                                                                                                                              |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`.zshenv`](.zshenv)                                                 | Every shell: Rust's environment, `~/.local/bin` on the `PATH`, telemetry opt-out.                                                                                                                       |
+| [`.zprofile`](.zprofile)                                             | Login shells: Homebrew, then [`.zsh/env.zsh`](.zsh/env.zsh) (LLVM, Java 25, labctl, `PATH` order).                                                                                                      |
+| [`.zshrc`](.zshrc)                                                   | Interactive shells: the modules in [`.zsh/`](.zsh), then `~/.zshrc.local`.                                                                                                                              |
+| [`.zsh/functions.zsh`](.zsh/functions.zsh)                           | `tree`, with a `find` fallback when tree isn't installed; [`claude-as`](#separate-claude-code-profiles-claude-as); [`disk-usage`](#what-fills-the-disk-disk-usage); [`d`](#short-container-commands-d). |
+| [`.zsh/secrets.zsh`](.zsh/secrets.zsh)                               | `secret-add`, `with-secrets` and friends: [secrets](#secrets) from the macOS Keychain, never exported.                                                                                                  |
+| [`.zsh/completions.zsh`](.zsh/completions.zsh)                       | zsh completion, and labctl's when it is installed.                                                                                                                                                      |
+| [`Brewfile`](Brewfile), [`Brewfile.apps`](Brewfile.apps)             | Command-line tools and apps for `--brew` and `--apps`.                                                                                                                                                  |
+| [`install.sh`](install.sh)                                           | The installer above.                                                                                                                                                                                    |
+| [`templates/do.sh`](templates/do.sh)                                 | Container commands to copy into a project, for [`d`](#short-container-commands-d). Tests in [`scripts/tests/`](scripts/tests/test_do_sh.py).                                                            |
+| [`skills/`](skills/README.md)                                        | Skills for every agent: `document-reader`, `leftover-cleaner`, `offline-website` and `troubleshoot-chrome-mcp`.                                                                                         |
+| [`catalog.md`](catalog.md)                                           | External skills, MCP servers, tools, agents and harnesses, and when to use each.                                                                                                                        |
+| [`scripts/convert-skill.py`](scripts/convert-skill.py)               | Makes one agent's skills and rules available to another. Python 3.9+, no dependencies.                                                                                                                  |
+| [`scripts/sync-skills-rule.md`](scripts/sync-skills-rule.md)         | The rule that makes Codex and Kiro run `convert-skill.py --sync` once per session.                                                                                                                      |
+| [`scripts/sync-skills-hook.py`](scripts/sync-skills-hook.py)         | The same for Claude Code and Codex, as a `SessionStart` hook. Python 3.9+, no dependencies. Tests in [`scripts/tests/`](scripts/tests/test_sync_skills_hook.py).                                        |
+| [`scripts/documents-rule.md`](scripts/documents-rule.md)             | The rule that makes all three agents open documents with `document-reader`.                                                                                                                             |
+| [`scripts/python-checks-rule.md`](scripts/python-checks-rule.md)     | The rule that makes all three agents lint, format-check and type-check (with `ty`) the Python files they change.                                                                                        |
+| [`scripts/tests/test_claude_as.py`](scripts/tests/test_claude_as.py) | Tests for `claude-as`, with a fake `claude` in a temporary home folder.                                                                                                                                 |
+| [`ruff.toml`](ruff.toml)                                             | Lint settings for the Python scripts.                                                                                                                                                                   |
 
 ## Skills for coding agents
 
