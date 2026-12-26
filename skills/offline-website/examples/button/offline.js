@@ -119,7 +119,10 @@
     if (state === "saving") main.setAttribute("aria-disabled", "true");
     else main.removeAttribute("aria-disabled");
 
-    const canRemove = ["saved", "update", "missing"].includes(state);
+    // Also after a failed or stopped download: an older complete copy or a part of the site can still take space.
+    const canRemove = !["idle", "removed", "nolist", "unsupported"].includes(
+      state,
+    );
     // The second button is about to go away or to change its meaning, so don't leave the focus on it.
     if (document.activeElement === second && state !== "saving") main.focus();
     second.textContent = state === "saving" ? TEXT.cancel : TEXT.remove;

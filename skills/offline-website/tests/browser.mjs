@@ -70,7 +70,10 @@ async function serve(base, clean, change) {
     online: true,
     delay: 0, // before each file of notes/ and media/
     status: {}, // file: status code
+    silent: "", // a file that never gets an answer
     content: {}, // file: wrong content
+    large: {}, // file: size in bytes of a download that isn't in the folder
+    sent: 0, // how much of it has left
     before: () => {}, // called with the name, before each answer
     requests: [],
     build: () => execFileSync(process.execPath, [BUILD, folder]),
@@ -86,7 +89,26 @@ async function serve(base, clean, change) {
     site.before(name);
     if (site.delay && /^(notes|media)\//.test(name)) await wait(site.delay);
     if (!site.online) return req.socket.destroy();
+    if (site.silent === name) return;
     if (site.status[name]) return res.writeHead(site.status[name]).end();
+    if (site.large[name]) {
+      const part = Buffer.alloc(1e6);
+      res.setMaxListeners(0);
+      res.writeHead(200, { "content-type": "application/octet-stream" });
+      for (
+        let n = 0;
+        n < site.large[name] && !res.destroyed;
+        n += part.length
+      ) {
+        site.sent += part.length;
+        if (!res.write(part))
+          await new Promise((r) => {
+            res.once("drain", r);
+            res.once("close", r);
+          });
+      }
+      return res.end();
+    }
     const path = join(folder, name);
     if (!existsSync(path) || !statSync(path).isFile())
       return res.writeHead(404).end();

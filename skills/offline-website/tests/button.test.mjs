@@ -958,15 +958,114 @@ describe("examples/button", { concurrency: 4 }, () => {
       );
     },
   );
+
+  test(
+    "doesn't read a download that it won't save",
+    undefined,
+    async ({ site, tab }) => {
+      await until(
+        () => tab.run("!!navigator.serviceWorker.controller"),
+        Boolean,
+        "The worker",
+      );
+      site.large["archive.bin"] = 200e6;
+      // The page takes only the first part. Chrome itself reads about 60 MB ahead and then waits, unless someone reads on.
+      await tab.run(
+        `{ window.reader = (await fetch("archive.bin")).body.getReader(); await reader.read(); }`,
+      );
+      await wait(2000);
+      assert.ok(
+        site.sent > 0 && site.sent < 120e6,
+        `${site.sent / 1e6} MB were read`,
+      );
+      const size = await tab.run(`{
+      let n = 0;
+      const res = await fetch("archive.bin");
+      for await (const part of res.body) n += part.length;
+      return n;
+    }`);
+      assert.equal(size, 200e6); // the reader still gets all of it
+      assert.equal(
+        await tab.run(
+          `caches.match("archive.bin", { ignoreSearch: true }).then(Boolean)`,
+        ),
+        false,
+      );
+    },
+  );
+
+  for (const [how, make, text] of [
+    [
+      "fails",
+      (site) => (site.status["notes/first.html"] = 404),
+      "couldn't be saved: 1.",
+    ],
+    ["is stopped", (site) => (site.delay = 1500), "Stopped."],
+    [
+      "loses the connection",
+      (site) =>
+        (site.before = (name) => name === "notes/first.html" && site.offline()),
+      "The connection was lost",
+    ],
+    [
+      "has no space",
+      async (site, tab) => {
+        const usage = await tab.run(
+          "navigator.storage.estimate().then((e) => e.usage)",
+        );
+        const origin = new URL(site.url).origin;
+        await tab.send("Storage.overrideQuotaForOrigin", {
+          origin,
+          quotaSize: usage + 1,
+        });
+      },
+      "enough space",
+    ],
+  ])
+    test(
+      `the saved copy can be removed when an update ${how}`,
+      undefined,
+      async ({ site, tab }) => {
+        await click(tab, "main");
+        await see(tab, "message", SAVED);
+        writeFileSync(
+          join(site.folder, "notes/first.html"),
+          "<!DOCTYPE html><title>New first note</title>new",
+        );
+        site.build();
+        await click(tab, "main");
+        await see(tab, "message", "An update is available");
+        await make(site, tab);
+        await click(tab, "main");
+        if (how === "is stopped") {
+          await see(tab, "second", "Cancel");
+          await click(tab, "second");
+        }
+        const s = await see(tab, "message", text);
+        assert.equal(s.second, "Remove saved copy");
+        site.offline();
+        await opens(tab, `${site.url}notes/first.html`, "First note");
+        await tab.go(site.url);
+        await see(tab, "second", "Remove saved copy");
+        await click(tab, "second");
+        assert.equal(
+          (await see(tab, "message", "The saved copy was removed")).second,
+          "",
+        );
+        await tab.go(`${site.url}notes/first.html`);
+        assert.equal(await tab.run("document.title"), "No internet");
+      },
+    );
 });
 
-describe("offline-check.mjs with --click", { concurrency: 2 }, () => {
+describe("offline-check.mjs with --click", { concurrency: 4 }, () => {
   const CHECKER = fileURLToPath(
     new URL("../scripts/offline-check.mjs", import.meta.url),
   );
-  const check = (name, args, code, expected) =>
+  const check = (name, args, code, expected, change, prepare = () => {}) =>
     it(name, { timeout: 100_000 }, async () => {
-      const site = await startSite();
+      const site = await startSite(change);
+      prepare(site);
       try {
         const all = [
           CHECKER,
@@ -979,8 +1078,8 @@ describe("offline-check.mjs with --click", { concurrency: 2 }, () => {
           "notes/first.html",
         ];
         const [exit, out] = await new Promise((r) =>
-          execFile(process.execPath, all, (e, out, err) =>
-            r([e?.code ?? 0, out + err]),
+          execFile(process.execPath, all, { timeout: 90_000 }, (e, out, err) =>
+            r([e ? (e.code ?? "stopped after 90 seconds") : 0, out + err]),
           ),
         );
         assert.equal(exit, code, out);
@@ -990,6 +1089,110 @@ describe("offline-check.mjs with --click", { concurrency: 2 }, () => {
       }
     });
   const button = ["--click", ".offline-main"];
+  check(
+    "passes: a download that takes longer than 20 seconds",
+    button,
+    0,
+    /All checks passed/,
+    bigFiles,
+    (site) => (site.delay = 5000),
+  );
+  check(
+    "finds: a download that stopped, on a page with a clock",
+    button,
+    1,
+    /FAIL the page says that everything is saved: .* nothing changed for 20 seconds/,
+    (folder) => {
+      const page = join(folder, "index.html");
+      const clock = `<p id="clock" role="status"></p><progress id="other"></progress>
+        <script>setInterval(() => (clock.textContent = other.value = performance.now() / 1e6), 200)</script></main>`;
+      writeFileSync(page, readFileSync(page, "utf8").replace("</main>", clock));
+    },
+    (site) => (site.silent = "media/icon-512.png"),
+  );
+  // Controls that aren't from the example: a plain text, no bar, not next to the button. And a clock.
+  const plain = (save) => (folder) =>
+    writeFileSync(
+      join(folder, "index.html"),
+      `<!DOCTYPE html><title>Home</title><main><p id="clock" role="status"></p>
+      <div id="controls"><p><button>Save</button></p><p id="text"></p></div></main>
+      <script>
+        navigator.serviceWorker.register("sw.js");
+        setInterval(() => (clock.textContent = performance.now()), 200);
+        document.querySelector("button").onclick = async () => { ${save} };
+      </script>`,
+    );
+  check(
+    "finds: a stopped save with a plain text, on a page with a clock",
+    ["--click", "button"],
+    1,
+    /FAIL the page says that everything is saved: .* nothing changed for 20 seconds.*--watch/,
+    plain(`text.textContent = "Saving 1 of 2";`),
+  );
+  check(
+    "finds: the same with --watch",
+    ["--click", "button", "--watch", "#controls"],
+    1,
+    /FAIL the page says that everything is saved: .* nothing changed for 20 seconds\n/,
+    plain(`text.textContent = "Saving 1 of 2";`),
+  );
+  check(
+    "passes: a long save with a plain text and --watch",
+    ["--click", "button", "--watch", "#controls"],
+    0,
+    /All checks passed/,
+    plain(`await fetch("notes/first.html");
+      for (let i = 1; i < 6; i++) {
+        text.textContent = "Saving " + i + " of 5";
+        await new Promise((r) => setTimeout(r, 6000));
+      }
+      text.textContent = "Everything is saved";`),
+  );
+  // Only the value of the bar changes, no text, and --watch names the bar itself.
+  for (const [kind, set] of [
+    [
+      "<progress>",
+      `const bar = document.createElement("progress"); const set = (n) => (bar.value = n / 5);`,
+    ],
+    [
+      "role=progressbar",
+      `const bar = document.createElement("div"); bar.role = "progressbar"; const set = (n) => (bar.ariaValueNow = n * 20);`,
+    ],
+  ])
+    check(
+      `passes: a long save where --watch names the bar itself, ${kind}`,
+      ["--click", "button", "--watch", "#download"],
+      0,
+      /All checks passed/,
+      plain(`${set}
+        bar.id = "download";
+        controls.append(bar);
+        await fetch("notes/first.html");
+        for (let i = 1; i < 6; i++) {
+          set(i);
+          await new Promise((r) => setTimeout(r, 6000));
+        }
+        text.textContent = "Everything is saved";`),
+    );
+  check(
+    "passes: the bar appears just before the 5 seconds are over",
+    ["--click", "button", "--watch", "#download"],
+    0,
+    /All checks passed/,
+    plain(`await fetch("notes/first.html");
+      await new Promise((r) => setTimeout(r, 4750));
+      const bar = document.createElement("progress");
+      bar.id = "download";
+      controls.append(bar);
+      await new Promise((r) => setTimeout(r, 2000));
+      text.textContent = "Everything is saved";`),
+  );
+  check(
+    "finds: --watch names something that isn't there",
+    [...button, "--watch", ".nothing"],
+    1,
+    /FAIL the save controls \.nothing can be watched/,
+  );
   check(
     "passes: saves everything",
     [...button, "--missing", "sw.js"],

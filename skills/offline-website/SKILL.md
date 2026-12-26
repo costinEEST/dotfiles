@@ -162,6 +162,7 @@ The script needs Node.js 22+ and Chrome. It starts its own browser and removes t
 node scripts/offline-check.mjs --ready "All pages are saved" --missing sw.js https://example.com/docs/ page.html other.html
 ```
 
+- It gives up on the `--ready` text after 20 seconds. With `--click`, it waits as long as the save controls still change, and gives up after 20 quiet seconds. It looks at the `[data-offline]` around the button, or else at the button's parent. If your progress is shown elsewhere, name that part with `--watch SELECTOR`. Other changes on the page, such as a clock, don't count.
 - Name pages that the first visit doesn't open. For `--missing`, name a file that the browser can show but the site doesn't save, often `sw.js`. It must open online and not offline.
 - A page must be the same as on the server. A page that changes on every request can't be checked.
 - `--click SELECTOR` presses the button of button mode, for example `--click .offline-main --ready "Everything is saved" --not-ready "couldn't be saved"`.
@@ -183,7 +184,7 @@ After publishing, run the script against the live address too. Say which browser
 
 ## Testing a change to the skill
 
-After a change to a script or an example, run the tests from this skill's folder. They put bugs into the examples, cut connections, fill the storage and use the keyboard, in real browsers. They take about three minutes:
+After a change to a script or an example, run the tests from this skill's folder. They put bugs into the examples, cut connections, fill the storage and use the keyboard, in real browsers. They take about four minutes:
 
 ```sh
 node --test --test-concurrency=1 tests/*.test.mjs

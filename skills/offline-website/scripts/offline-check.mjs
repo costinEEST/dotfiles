@@ -16,6 +16,8 @@ const USAGE = `Usage: offline-check.mjs [options] URL [PAGE ...]
   --ready TEXT       text that every page shows when everything is saved
   --not-ready TEXT   text that every page shows when something isn't saved (needed with --ready and --fail or --full)
   --click SELECTOR   a button that saves the site, such as ".offline-main". It is pressed on the first page.
+  --watch SELECTOR   the part of the page that shows the progress of the save, for --click. The check waits while it
+                     changes. Default: the [data-offline] around the button, or else the button's parent.
   --missing NAME     a file that the browser can show, but that isn't saved. It must open online and not offline.
   --fail NAME        answer 503 for this file during the first visit, then let it work again (http only)
   --full             also fill the storage: pages must still open online and show the --not-ready text
@@ -33,6 +35,7 @@ const { values: opt, positionals } = (() => {
         ready: { type: "string" },
         "not-ready": { type: "string" },
         click: { type: "string" },
+        watch: { type: "string" },
         missing: { type: "string" },
         fail: { type: "string" },
         full: { type: "boolean" },
@@ -51,6 +54,10 @@ if (opt.help || !site) {
 }
 if (opt.fail && !site.startsWith("http:")) {
   console.error("--fail needs an http URL, such as a local server.");
+  process.exit(2);
+}
+if (opt.watch && !opt.click) {
+  console.error("--watch also needs --click.");
   process.exit(2);
 }
 const notReady = opt["not-ready"];
@@ -163,10 +170,16 @@ const finish = async (code) => {
   });
   process.exit(code);
 };
-setTimeout(() => {
-  console.error("FAIL stopped after 90 seconds");
-  finish(1);
-}, 90_000);
+let limit;
+const keepGoing = () => {
+  clearTimeout(limit);
+  limit = setTimeout(() => {
+    console.error("FAIL stopped after 90 seconds");
+    finish(1);
+  }, 90_000);
+};
+keepGoing();
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => finish(1)); // Ctrl+C must not leave the browser running
 process.on("uncaughtException", (e) => {
   console.error(`FAIL the check itself stopped: ${e.message}`);
   finish(1);
@@ -273,39 +286,83 @@ const staysClosed = async (page) => {
   return opened === false ? "" : problem || "it opened";
 };
 
+// Waits until the code gives something true. Looks once more at the deadline, not only half a second before it.
+const becomes = async (code, ms) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    if (await run(code)) return true;
+    const left = end - Date.now();
+    if (left <= 0) return false;
+    await wait(Math.min(500, left));
+  }
+};
+
 // Presses the button of a site that only saves after a click.
 const press = async () => {
   if (!opt.click) return;
   const find = `document.querySelector(${JSON.stringify(opt.click)})`;
-  let ready = false;
-  for (let i = 0; i < 20 && !ready; i++) {
-    ready = await run(
-      `{ const b = ${find}; return !!b?.checkVisibility() && !b.disabled && b.getAttribute("aria-disabled") !== "true"; }`,
-    );
-    if (!ready) await wait(500);
-  }
+  const ready = await becomes(
+    `{ const b = ${find}; return !!b?.checkVisibility() && !b.disabled && b.getAttribute("aria-disabled") !== "true"; }`,
+    10_000,
+  );
   check(
     ready ? "" : "it isn't there after 10 seconds",
     `the button ${opt.click} can be pressed`,
   );
-  if (ready) await run(`{ ${find}.click(); }`);
+  if (!ready) return;
+  await run(`{ ${find}.click(); }`);
+  // Some sites add the bar only after the click.
+  if (opt.watch && !(await becomes(`!!${CONTROLS}`, 5000)))
+    check(
+      "it isn't on the page 5 seconds after the click",
+      `the save controls ${opt.watch} can be watched`,
+    );
 };
 
 const shows = (text) =>
   run(`document.body.innerText.includes(${JSON.stringify(text)})`);
-const saysReady = async () => {
-  for (let i = 0; i < 40; i++) {
-    if (await shows(opt.ready)) return "";
+// The save controls. Never guess a larger part of the page: a clock in it would hide that a download has stopped.
+const CONTROLS = opt.watch
+  ? `document.querySelector(${JSON.stringify(opt.watch)})`
+  : `((button) => button?.closest("[data-offline]") ?? button?.parentElement)(document.querySelector(${JSON.stringify(opt.click ?? "")} || null))`;
+// What they show: their text and bars.
+const HINT =
+  opt.click && !opt.watch
+    ? ". If the progress is shown elsewhere, name that part with --watch"
+    : "";
+const progress = () =>
+  opt.click
+    ? run(`{
+        const part = ${CONTROLS};
+        const BAR = "progress, [role=progressbar]";
+        const bars = part ? [part, ...part.querySelectorAll(BAR)].filter((e) => e.matches(BAR)) : [];
+        return part && part.innerText + bars.map((bar) => bar.value ?? bar.getAttribute("aria-valuenow"));
+      }`)
+    : "";
+
+// Waits for a text. With --click, a large site needs minutes, so this goes on while the save controls still change.
+const appears = async (text, quiet) => {
+  const end = Date.now() + 600_000;
+  let last;
+  let since = Date.now();
+  while (Date.now() < end) {
+    if (await shows(text)) return "";
+    const now = await progress();
+    if (now !== last) {
+      last = now;
+      since = Date.now();
+      keepGoing();
+    } else if (Date.now() - since > quiet)
+      return `"${text}" never appeared, and nothing changed for ${quiet / 1000} seconds${HINT}`;
     await wait(500);
   }
-  return `"${opt.ready}" never appeared`;
+  return `"${text}" never appeared in 10 minutes`;
 };
+const saysReady = () => appears(opt.ready, 20_000);
 // The text must appear, so a page without any message fails. A wrong message can come late, so keep watching.
 const saysNotReady = async () => {
-  for (let i = 0; !(await shows(notReady)); i++) {
-    if (i === 10) return `"${notReady}" didn't appear in 5 seconds`;
-    await wait(500);
-  }
+  const problem = await appears(notReady, 5000);
+  if (problem) return problem;
   for (let i = 0; i < 4; i++) {
     await wait(500);
     if (await shows(opt.ready)) return `it says "${opt.ready}"`;

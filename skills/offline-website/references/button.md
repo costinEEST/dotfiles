@@ -43,6 +43,8 @@ The order is always buttons, bar, message. So an error is under the bar, next to
 | Files removed by the browser | Try again                                 | Not everything works offline                    |
 | Not supported                | None                                      | This browser can't save the site                |
 
+Except while saving, "Remove saved copy" is next to the main button in every state where something is saved, also after a failure.
+
 Say what happened, what is still safe, and what to do. Never one message for all errors.
 
 ## Accessibility
@@ -67,6 +69,8 @@ Say what happened, what is still safe, and what to do. Never one message for all
 9. **Half an update breaks the saved site.** A visit saves the new version of a lesson, and its new link leads to a file that was never saved. Checking that the old addresses are still in the cache doesn't notice it. Never replace a file of the complete copy: save the new version next to it. Test it: change a page and add a link to a new file, visit the page, cut the connection, and follow every link.
 10. **Two tabs, one cache.** Tab A checks that its files are there. Tab B switches to a newer copy and deletes old files. Then tab A switches back to a copy that is no longer whole, and deletes the new files. Check, switch and delete under one lock, also when a page only opens. Don't use the lock of the download for it, or every new page waits for minutes. Let the worker only add files. Test it by stopping one tab between its check and its switch.
 11. **A tab waits for its own lock.** Code that runs under a lock calls something that asks for the same lock again, and "Saving…" stays forever. Finish the locked part first, then refresh the display.
+12. **The delete button hides when it's needed most.** After a failed or stopped download, or with full storage, a copy is still there. Show the button whenever something is saved, not only in the good states.
+13. **The worker reads a large download that it never saves.** `res.clone()` is enough: Chrome then reads the whole file into memory, also if the copy is cancelled at once. First look if the file is in the list, and only then copy the answer.
 
 ## Limits
 

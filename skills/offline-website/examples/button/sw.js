@@ -24,7 +24,7 @@ const hashIn = (list, file) =>
 const readList = async (cache, name) => (await cache.match(name))?.json();
 
 // Finds the saved version of a file: first the one of the complete copy, so that all pages fit together.
-// "current" is false if the site has a newer one.
+// "current" is false if the site has a newer one. "listed" is false for a file that isn't in the newest saved list.
 async function find(file) {
   const cache = await caches.open(CACHE);
   const newest = hashIn(await readList(cache, LIST), file);
@@ -33,7 +33,7 @@ async function find(file) {
     (await cache.match(place(file, done))) ??
     (await cache.match(place(file, newest))) ??
     (await cache.match(file, { ignoreSearch: true }));
-  return { saved, current: !done || done === newest };
+  return { saved, current: !done || done === newest, listed: !!newest };
 }
 const readSaved = async (file) => (await find(file)).saved;
 
@@ -70,7 +70,7 @@ async function saveVisited(file, res) {
 // With internet you get the newest file. The saved copy is for errors, and for when nothing answers for 3 seconds.
 // A storage problem never blocks a file that comes from the internet.
 async function newestOrSaved(request, file, event) {
-  const saved = await readSaved(file).catch(ignore);
+  const { saved, listed } = (await find(file).catch(ignore)) ?? {};
   const wait = new AbortController();
   const timer = saved && setTimeout(() => wait.abort(), 3000);
   try {
@@ -79,7 +79,10 @@ async function newestOrSaved(request, file, event) {
       credentials: request.credentials,
       signal: wait.signal,
     });
-    if (res.status === 200 && !res.redirected)
+    // Don't even copy other files, such as a large download: with a copy, the browser reads all of it into memory, also
+    // if the copy is cancelled. A page that isn't listed can be new, so save() looks at the newest list.
+    const isPage = /^text\/html/i.test(res.headers.get("content-type"));
+    if (res.status === 200 && !res.redirected && (listed || isPage))
       event.waitUntil(saveVisited(file, res.clone()).catch(ignore));
     return res.status >= 500 && saved ? saved : res;
   } catch (e) {
