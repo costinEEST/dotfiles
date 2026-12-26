@@ -147,6 +147,9 @@ const chrome = spawn(
     "--remote-debugging-port=0",
     `--user-data-dir=${profile}`,
     "--no-first-run",
+    // Both leave files in the temporary folder that Chrome doesn't remove when it is stopped:
+    "--disable-features=MacAppCodeSignClone", // on macOS, a copy of the whole app
+    "--disable-default-apps", // the downloads of its preinstalled extensions
     "--disable-quic",
     `--proxy-server=http://127.0.0.1:${proxy.address().port}`,
     "--proxy-bypass-list=<-loopback>", // Chrome skips the proxy for localhost unless told not to

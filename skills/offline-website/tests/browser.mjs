@@ -147,6 +147,9 @@ async function launch() {
       "--remote-debugging-port=0",
       `--user-data-dir=${profile}`,
       "--no-first-run",
+      // Both leave files in the temporary folder that Chrome doesn't remove when it is stopped:
+      "--disable-features=MacAppCodeSignClone", // on macOS, a copy of the whole app
+      "--disable-default-apps", // the downloads of its preinstalled extensions
       "about:blank",
     ],
     { stdio: "ignore" },
