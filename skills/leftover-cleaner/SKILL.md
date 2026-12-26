@@ -71,6 +71,9 @@ Use this when the user asks what fills the disk, or a scan finds much less than 
   `~/.vscode`, `~/.cache`...): installed tools keep node_modules and environments of their own there.
 - Every removal is logged (`report` reads it): `~/Library/Logs/leftover-cleaner/` on macOS, `$XDG_STATE_HOME` or
   `~/.local/state/leftover-cleaner/` on Linux, `%LOCALAPPDATA%\leftover-cleaner\` on Windows.
-- **Testing a change to the skill:** from the skill folder, `python3 -I -m unittest discover -s tests`. It works
-  only in temporary folders. `python3 -I tests/make_fixture.py <new folder>` builds a tree to try the page on. Never
-  try removals on the user's real folders without asking.
+- **Testing a change to the skill:** from the skill folder, `python3 -I -m unittest discover -s tests` (Windows:
+  `py -3 -I -m unittest discover -s tests`). `-I` ignores Python's environment variables and the user's own packages;
+  `discover -s tests` runs every test in `tests`. It works only in temporary folders. The skill hasn't been run on
+  Windows yet: elsewhere the tests imitate its file listings and use symlinks for junctions (folder links), and on
+  Windows they make real junctions, so run them there before relying on it. `python3 -I tests/make_fixture.py <new folder>`
+  builds a tree to try the page on. Never try removals on the user's real folders without asking.

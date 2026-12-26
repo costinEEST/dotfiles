@@ -134,6 +134,7 @@ ncdu doesn't run natively, `winget install dundee.gdu`.
 - It stays on one disk. On macOS, `/` means `/System/Volumes/Data`: from `/` itself every file would count twice.
 - Clones (APFS, Btrfs) share their data but count in full, here and in ncdu, so a total can exceed the disk.
 - `sudo` doesn't know shell functions. For folders you can't read, run `sudo ncdu -x FOLDER`.
+- **Tested only on macOS, with ncdu.** Not yet run on Linux or Windows, in PowerShell, or with gdu.
 
 zsh gets it from [`.zsh/functions.zsh`](.zsh/functions.zsh). It needs Python 3.9+. For other shells, add one of these
 with the path of your clone:
