@@ -334,6 +334,97 @@ class ScanTest(Fixture):
         target = items["rust-target:rüst crate"]
         self.assertLess(target.size or 0, 3_200_000)  # one 3 MB file with two names
 
+    @contextlib.contextmanager
+    def windows_listing(self, junctions: set[str]):
+        """Makes the scanner see what Windows shows: listings with no disk, file number or link count, and
+        these symlinks as junctions, which Python calls folders."""
+        from types import SimpleNamespace
+        from unittest import mock
+
+        real_scandir = os.scandir
+
+        class Entry:
+            def __init__(self, e: os.DirEntry[str]) -> None:
+                self.name, self.path, self._e = e.name, e.path, e
+                self.junction = e.path in junctions
+                self.is_symlink = lambda: not self.junction and e.is_symlink()
+
+            def is_dir(self, *, follow_symlinks: bool = True) -> bool:
+                return self.junction or self._e.is_dir(follow_symlinks=follow_symlinks)
+
+            def is_file(self, *, follow_symlinks: bool = True) -> bool:
+                return not self.junction and self._e.is_file(follow_symlinks=follow_symlinks)
+
+            def stat(self, *, follow_symlinks: bool = True) -> SimpleNamespace:
+                st = self._e.stat(follow_symlinks=follow_symlinks)
+                return SimpleNamespace(
+                    st_mode=stat.S_IFDIR | 0o755 if self.junction else st.st_mode,
+                    st_reparse_tag=0xA0000003 if self.junction else 0,
+                    st_size=st.st_size,
+                    st_mtime=st.st_mtime,
+                    st_dev=0,
+                    st_ino=0,
+                    st_nlink=0,
+                )
+
+        class Listing(list):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc: object) -> None:
+                pass
+
+        def scandir(folder):
+            with real_scandir(folder) as entries:
+                return Listing(Entry(e) for e in entries)
+
+        with mock.patch.object(scanner, "WIN", True), mock.patch.object(scanner.os, "scandir", scandir):
+            yield
+
+    def two_projects(self, top: Path) -> None:
+        """Two projects whose node_modules share a 5 MB file by a hard link, as pnpm makes."""
+        for name in ("one", "two"):
+            (top / name / "node_modules" / "lib").mkdir(parents=True)
+            (top / name / "package.json").write_text("{}", encoding="utf-8")
+        shared = top / "one" / "node_modules" / "lib" / "shared"
+        shared.write_bytes(b"x" * 5_000_000)
+        os.link(shared, top / "one" / "node_modules" / "again")
+        os.link(shared, top / "two" / "node_modules" / "lib" / "shared")
+
+    def test_windows_hard_links_count_once(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            top = guard.norm(d)
+            self.two_projects(top)
+            with self.windows_listing(set()):
+                items = scanner.scan(scanner.Options(roots=[top], kinds={"node_modules"}))
+        self.assertEqual(len(items), 2)
+        self.assertLess(sum(i.size or 0 for i in items), 5_500_000)
+        for i in items:
+            self.assertTrue(5_000_000 <= i.whole < 5_500_000, i.whole)
+
+    @unittest.skipIf(os.name == "nt", "symlinks stand in for junctions")
+    def test_windows_junctions_are_neither_followed_nor_found(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            root, outside = guard.norm(d) / "root", guard.norm(d) / "outside"
+            self.two_projects(outside)
+            (root / "app" / "node_modules").mkdir(parents=True)
+            (root / "app" / "package.json").write_text("{}", encoding="utf-8")
+            (root / "lib").mkdir()
+            (root / "lib" / "package.json").write_text("{}", encoding="utf-8")
+            junctions = {
+                root / "elsewhere": outside,  # leads to leftovers outside the root
+                root / "lib" / "node_modules": outside / "one" / "node_modules",  # named like a leftover
+                root / "app" / "node_modules" / "linked": outside,  # inside a leftover
+            }
+            for link, target in junctions.items():
+                link.symlink_to(target, target_is_directory=True)
+            opts = scanner.Options(roots=[root], kinds={"node_modules"}, patterns=["elsewhere", "shared"])
+            with self.windows_listing({str(p) for p in junctions}):
+                items = scanner.scan(opts)
+        self.assertEqual([i.path for i in items], [str(root / "app" / "node_modules")])
+        self.assertLess(items[0].size or 0, 100_000)
+        self.assertEqual(items[0].files, 0)
+
     def test_minimum_size_and_age(self) -> None:
         big = self.rel(self.scan(min_size=1_000_000))
         self.assertEqual(set(big), {"web app/node_modules", "py/.venv", "rüst crate/target", "watch/build"})
@@ -629,6 +720,21 @@ class RemoveTest(Fixture):
         self.assertTrue((folder / "mnt" / "data" / "keep").exists())
         self.assertFalse((folder / "junk").exists())
         self.assertTrue(any("another disk is mounted there" in e for e in errors), errors)
+
+    def test_permanent_when_another_item_has_the_same_hard_links(self) -> None:
+        # The second one's size leaves out the shared file; that must not look like growth.
+        for name in ("one", "two"):
+            (self.root / name / "node_modules").mkdir(parents=True)
+            (self.root / name / "package.json").write_text("{}", encoding="utf-8")
+        shared = self.root / "one" / "node_modules" / "shared"
+        shared.write_bytes(b"x" * 5_000_000)
+        os.link(shared, self.root / "two" / "node_modules" / "shared")
+        opts = scanner.Options(roots=[self.root], kinds={"node_modules"})
+        items = [i for i in scanner.scan(opts) if Path(i.path).parent.name in ("one", "two")]
+        first, second = sorted(items, key=lambda i: i.size or 0)
+        self.assertEqual(remove.remove(first, "permanent", opts, [])[0], "done")
+        (Path(second.path) / "new").write_bytes(b"x" * 3_000_000)
+        self.assertEqual(remove.remove(second, "permanent", opts, [])[0], "changed")  # real growth still stops it
 
     def test_remove_through_the_session(self) -> None:
         session = server.Session()

@@ -215,8 +215,8 @@ def remove(item: Item, mode: str, opts: Options, allowed_places: list[Path]) -> 
     path = Path(item.path)
     if mode == "permanent":
         if item.is_dir and item.size is not None:
-            now = _Sizer().measure(str(path), _never())[0]
-            if now > item.size * 1.1 + 1_000_000:
+            now = _Sizer().measure(str(path), _never())[1]
+            if now > item.whole * 1.1 + 1_000_000:
                 return "changed", f"It grew since the scan (now {now} bytes). Scan again before deleting it."
             why = recheck(item, opts, allowed_places)  # measuring took time: check again just before deleting
             if why:

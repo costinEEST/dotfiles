@@ -32,7 +32,7 @@ class Item:
     id: str
     kind: str
     label: str  # a path, or a tool's name for the thing
-    size: int | None  # bytes; None when the tool doesn't say
+    size: int | None  # bytes; None when the tool doesn't say. A hard link counts in the first item that has it
     files: int = 0
     newest: float = 0.0  # newest change inside, seconds since 1970
     path: str = ""  # for files and folders
@@ -44,6 +44,7 @@ class Item:
     command: list[str] = field(default_factory=list)
     selectable: bool = True
     note: str = ""
+    whole: int = 0  # bytes counting also the hard links that `size` leaves to another item
     alone: bool = False  # removed only on its own, with its own confirmation (system prune)
 
 
@@ -108,19 +109,24 @@ class _Sizer:
         self.seen: set[tuple[int, int]] = set()
         self.lock = threading.Lock()
 
-    def file_bytes(self, st: os.stat_result) -> int:
-        if st.st_nlink > 1:
-            key = (st.st_dev, st.st_ino)
-            with self.lock:
-                if key in self.seen:
-                    return 0
-                self.seen.add(key)
+    @staticmethod
+    def _on_disk(st: os.stat_result) -> int:
         blocks = getattr(st, "st_blocks", None)
         return blocks * 512 if blocks is not None else st.st_size
 
-    def measure(self, top: str, cancel: threading.Event) -> tuple[int, int, float]:
-        """(bytes, files, newest mtime) of a folder, not following links, nor into another disk."""
-        total = files = 0
+    def file_bytes(self, st: os.stat_result) -> int:
+        if st.st_nlink > 1:
+            with self.lock:
+                if _ident(st) in self.seen:
+                    return 0
+                self.seen.add(_ident(st))
+        return self._on_disk(st)
+
+    def measure(self, top: str, cancel: threading.Event) -> tuple[int, int, int, float]:
+        """(bytes, bytes of the folder on its own, files, newest mtime), not following links or
+        junctions, nor into another disk. The first leaves out hard links counted in an earlier folder."""
+        total = whole = files = 0
+        linked: set[tuple[int, int]] = set()  # in this folder
         newest = 0.0
         dev = None
         stack = [top]
@@ -136,18 +142,27 @@ class _Sizer:
                             st = e.stat(follow_symlinks=False)
                         except OSError:
                             continue
+                        if is_junction(st):
+                            continue
                         newest = max(newest, st.st_mtime)
                         if stat.S_ISDIR(st.st_mode):
                             # Not a disk mounted inside it. Windows lists no disk numbers; a volume
-                            # mounted in a folder is a junction there, which isn't entered.
+                            # mounted in a folder is a junction there, skipped above.
                             if WIN or st.st_dev == dev:
                                 stack.append(e.path)
                         else:
+                            with contextlib.suppress(OSError):  # else the listing's size still counts
+                                st = entry_stat(e)
                             files += 1
                             total += self.file_bytes(st)
+                            if st.st_nlink > 1:
+                                if _ident(st) in linked:
+                                    continue
+                                linked.add(_ident(st))
+                            whole += self._on_disk(st)
             except OSError:
                 continue
-        return total, files, newest
+        return total, whole, files, newest
 
 
 def mount_points(table: str = "/proc/self/mountinfo") -> list[str]:
@@ -185,9 +200,15 @@ WIN = os.name == "nt"
 
 
 def entry_stat(e: os.DirEntry) -> os.stat_result:
-    """A listing entry's own stat, not following links. On Windows the listing leaves st_dev and
-    st_ino at 0 (as Python's documentation says), so the file itself is asked."""
+    """A listing entry's own stat, not following links. On Windows the listing leaves st_dev, st_ino
+    and st_nlink at 0 (as Python's documentation says), so the file itself is asked."""
     return os.lstat(e.path) if WIN else e.stat(follow_symlinks=False)
+
+
+def is_junction(st: os.stat_result) -> bool:
+    """A Windows junction: a folder that leads to another place, also outside the scanned folder. Python
+    calls it a folder, not a link. Other special folders, such as OneDrive's, are ordinary ones here."""
+    return getattr(st, "st_reparse_tag", 0) == 0xA0000003  # stat.IO_REPARSE_TAG_MOUNT_POINT, Windows only
 
 
 def _ident(st: os.stat_result) -> tuple[int, int]:
@@ -296,15 +317,16 @@ def _walk(opts: Options, prog: Progress, sizer: _Sizer, add) -> None:
                 prog.notes.append(f"Left out {path}: it holds {kept}, a folder you chose to skip.")
             return
         if is_dir:
-            size, files, newest = sizer.measure(str(path), prog.cancel)
+            size, whole, files, newest = sizer.measure(str(path), prog.cancel)
         else:
-            size, files, newest = sizer.file_bytes(st), 1, st.st_mtime
+            size, whole, files, newest = sizer.file_bytes(st), 0, 1, st.st_mtime
         add(
             Item(
                 id=_new_id(),
                 kind=kind_id,
                 label=str(path),
                 size=size,
+                whole=whole,
                 files=files,
                 newest=newest,
                 path=str(path),
@@ -341,6 +363,8 @@ def _walk(opts: Options, prog: Progress, sizer: _Sizer, add) -> None:
             if prog.cancel.is_set():
                 return
             try:
+                if WIN and is_junction(e.stat(follow_symlinks=False)):
+                    continue  # leads elsewhere: neither a leftover nor a place to look
                 is_dir = e.is_dir(follow_symlinks=False)
                 if not is_dir and not opts.patterns:
                     continue
@@ -394,7 +418,11 @@ def _places(kind: Kind, sizer: _Sizer, prog: Progress, add, skips: Skips) -> Non
     assert kind.places is not None
     command = kind.command() if kind.command else None
     for place in kind.places():
-        targets = sorted(p for p in place.iterdir() if p.is_dir() and not p.is_symlink()) if kind.children else [place]
+        targets = (
+            sorted(p for p in place.iterdir() if p.is_dir() and not p.is_symlink() and not is_junction(os.lstat(p)))
+            if kind.children
+            else [place]
+        )
         for t in targets:
             if skips.covering(t):  # the cache is, or is inside, a skipped folder
                 continue
@@ -404,12 +432,13 @@ def _places(kind: Kind, sizer: _Sizer, prog: Progress, add, skips: Skips) -> Non
                 with prog.lock:
                     prog.notes.append(f"Left out {t}: it holds {kept}, a folder you chose to skip.")
                 continue
-            size, files, newest = sizer.measure(str(t), prog.cancel)
+            size, whole, files, newest = sizer.measure(str(t), prog.cancel)
             item = Item(
                 id=_new_id(),
                 kind=kind.id,
                 label=str(t),
                 size=size,
+                whole=whole,
                 files=files,
                 newest=newest,
                 path=str(t),
