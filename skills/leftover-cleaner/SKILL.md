@@ -15,6 +15,7 @@ SKILL.md was loaded from. Run it by that full path, from any folder, with `pytho
    page in the default browser and prints its address. Give the user that address, in case no browser opened.
    - **Codex:** the sandbox can't open a port, write to the Trash or reach Podman's socket. Ask the user to approve
      running this one command outside the sandbox (escalated permissions). Nothing else needs that.
+
    To fill in the form, add options: `--root DIR` and `--skip DIR` (repeat them), `--kind ID` (ticks only these; see
    `kinds`), `--pattern NAME`, `--min-size any|1MB|10MB|100MB|1GB`, `--min-age 0|30|90|365`. Use them when the user
    names folders or kinds. They only fill in the form: the user still presses Scan and confirms each removal. A
@@ -22,6 +23,7 @@ SKILL.md was loaded from. Run it by that full path, from any folder, with `pytho
    folder, a system folder, a leftover's name such as `node_modules` given as `--root`) and says why. `--no-browser`
    only prints the address; `--port N` picks the port. Example:
    `python3 -I leftovers.py serve --root ~/Desktop/github --kind node_modules --kind venv --min-size 100MB`.
+
 2. **The user works on the page:** where to look (the home folder, or folders they type), which kinds, a minimum size
    or age; then the scan, the results grouped by kind, and removal after a confirmation dialog. Wait. Don't ask them
    to tell you what to remove.
